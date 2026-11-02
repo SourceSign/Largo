@@ -316,3 +316,74 @@ struct PitchPopover: View {
         .accessibilityLabel(label)
     }
 }
+
+/// Mutes single instruments once the song has been separated into stems.
+struct StemsButton: View {
+    @ObservedObject var player: AudioPlayer
+    /// .top when the button sits at the top of the screen (iPhone), so the popover opens downwards.
+    var arrowEdge: Edge = .bottom
+    @State private var isPresented = false
+
+    var body: some View {
+        Button { isPresented = true } label: {
+            Image(systemName: "square.3.layers.3d")
+                .font(.title3)
+                .foregroundStyle(player.mutedStems.isEmpty ? Color.transport : Color.brand)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Instruments")
+        .help("Instruments")
+        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+            StemsPopover(player: player)
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+struct StemsPopover: View {
+    @ObservedObject var player: AudioPlayer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Instruments")
+                .font(.headline)
+                .padding(.bottom, 6)
+            ForEach(orderedStems, id: \.self) { stem in
+                let muted = player.mutedStems.contains(stem)
+                Button { player.toggleMute(stem) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .frame(width: 24)
+                            .foregroundStyle(muted ? Color.secondary : Color.brand)
+                        Text(Self.displayName(stem))
+                            .foregroundStyle(muted ? .secondary : .primary)
+                        Spacer()
+                    }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(muted ? "Muted" : "On")
+            }
+            if !player.mutedStems.isEmpty {
+                Button("Unmute All") { player.mutedStems = [] }
+                    .foregroundStyle(Color.brand)
+                    .padding(.top, 6)
+            }
+        }
+        .padding(16)
+        .frame(width: 220)
+    }
+
+    /// The parts musicians play first, "Other" last.
+    private var orderedStems: [String] {
+        let order = ["vocals", "guitar", "piano", "bass", "drums", "other"]
+        return player.stems.sorted { (order.firstIndex(of: $0) ?? order.count) < (order.firstIndex(of: $1) ?? order.count) }
+    }
+
+    static func displayName(_ stem: String) -> String {
+        stem == "piano" ? "Keys" : stem.capitalized
+    }
+}

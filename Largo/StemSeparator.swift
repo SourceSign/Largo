@@ -25,6 +25,7 @@ nonisolated enum StemSeparator {
         var totalSeconds: Double
         var networkSeconds: Double
         var folder: URL
+        var stems: [String]
 
         var summary: String {
             String(format: "%.0f s of audio separated in %.1f s (%.1f× real time).\nNetwork: %.1f s, model loading: %.1f s.\n\nStems: %@",
@@ -122,7 +123,8 @@ nonisolated enum StemSeparator {
         }
 
         return Report(audioSeconds: Double(n) / sampleRate, loadSeconds: loadSeconds,
-                      totalSeconds: Date().timeIntervalSince(start), networkSeconds: networkSeconds, folder: folder)
+                      totalSeconds: Date().timeIntervalSince(start), networkSeconds: networkSeconds, folder: folder,
+                      stems: stems)
     }
 
     // MARK: Audio files

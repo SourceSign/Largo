@@ -12,9 +12,12 @@ struct CompactPlayerView: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
+                if !player.stems.isEmpty {
+                    StemsButton(player: player, arrowEdge: .top)
+                }
                 #if DEBUG
                 Button { player.runStemSeparationTest() } label: {
-                    Label("Separate Stems (Test)", systemImage: "square.3.layers.3d").labelStyle(.iconOnly)
+                    Label("Separate Stems (Test)", systemImage: "wand.and.stars").labelStyle(.iconOnly)
                 }
                 .padding(.trailing, 12)
                 #endif

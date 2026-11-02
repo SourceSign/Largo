@@ -84,6 +84,9 @@ struct CommandBar: View {
 
     private var trailingControls: some View {
         HStack(spacing: 12) {
+            if !player.stems.isEmpty {
+                StemsButton(player: player)
+            }
             moreMenu
             AirPlayButton()
                 .frame(width: 26, height: 26)

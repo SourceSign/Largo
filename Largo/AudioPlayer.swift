@@ -61,6 +61,10 @@ final class AudioPlayer: ObservableObject {
     /// Largo's own volume, 0...1 (used on the Mac; iOS uses the system volume slider).
     @Published var volume: Float = 1 { didSet { engine.mainMixerNode.outputVolume = volume } }
 
+    /// Instruments the song is separated into (empty while it plays as one track), and which are muted.
+    @Published private(set) var stems: [String] = []
+    @Published var mutedStems: Set<String> = [] { didSet { applyStemVolumes() } }
+
     @Published var loopStart: Double?
     @Published var loopEnd: Double?
     @Published var loopEnabled = false { didSet { if oldValue != loopEnabled { reschedule() } } }
@@ -74,13 +78,20 @@ final class AudioPlayer: ObservableObject {
 
     // MARK: Audio graph
     private let engine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
+    /// One player per track: the song itself, or one per stem. They all start on the same sample.
+    private var players: [AVAudioPlayerNode] = []
+    private var files: [AVAudioFile] = []
+    /// Mixes the tracks before time-pitch, so speed and key apply to all of them together.
+    private let trackMixer = AVAudioMixerNode()
     private let timePitch = AVAudioUnitTimePitch()
-    private var file: AVAudioFile?
     private var sampleRate: Double = 44_100
+    /// The first track, which the length and position are measured on.
+    private var file: AVAudioFile? { files.first }
 
     /// Frame where the current schedule started, plus how the schedule is laid out.
     private var scheduleStartFrame: AVAudioFramePosition = 0
+    /// Sample on the first player's clock at which the schedule starts (0: right when it was started).
+    private var scheduleStartSample: AVAudioFramePosition = 0
     private var scheduledLoop: (start: AVAudioFramePosition, end: AVAudioFramePosition)?
     /// Bumped on every reschedule so completion handlers from old schedules are ignored.
     private var generation = 0
@@ -97,9 +108,9 @@ final class AudioPlayer: ObservableObject {
     private var autosave: AnyCancellable?
 
     init() {
-        engine.attach(playerNode)
+        engine.attach(trackMixer)
         engine.attach(timePitch)
-        engine.connect(playerNode, to: timePitch, format: nil)
+        engine.connect(trackMixer, to: timePitch, format: nil)
         engine.connect(timePitch, to: engine.mainMixerNode, format: nil)
         timePitch.overlap = 8 // higher quality time stretching
         observeAudioSystem()
@@ -186,14 +197,9 @@ final class AudioPlayer: ObservableObject {
         }
         do {
             let f = try AVAudioFile(forReading: url)
-            file = f
-            sampleRate = f.processingFormat.sampleRate
-            // Time-pitch can't convert formats, so both of its sides use the file's format;
-            // the mixer then converts to whatever the output device needs.
-            engine.disconnectNodeOutput(playerNode)
-            engine.disconnectNodeOutput(timePitch)
-            engine.connect(playerNode, to: timePitch, format: f.processingFormat)
-            engine.connect(timePitch, to: engine.mainMixerNode, format: f.processingFormat)
+            setTracks([f])
+            stems = []
+            mutedStems = []
             fileURL = url
             duration = Double(f.length) / sampleRate
             currentTime = 0
@@ -269,23 +275,36 @@ final class AudioPlayer: ObservableObject {
 
     func runStemSeparationTest() {
         guard let url = fileURL, stemTestProgress == nil else { return }
-        stemTestProgress = 0
         let name = songTitle
+        // Stems from an earlier run are loaded right away (delete the folder to separate again).
+        let folder = URL.documentsDirectory.appending(path: "Stems/\(name)", directoryHint: .isDirectory)
+        let existing = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "wav" }
+        if !existing.isEmpty {
+            loadStems(existing.map { ($0.deletingPathExtension().lastPathComponent, $0) })
+            return
+        }
+        stemTestProgress = 0
         Task.detached(priority: .userInitiated) {
             let message: String
+            var report: StemSeparator.Report?
             do {
-                let report = try StemSeparator.separate(url: url, name: name) { p in
+                report = try StemSeparator.separate(url: url, name: name) { p in
                     Task { @MainActor in self.stemTestProgress = p }
                 }
-                message = report.summary
+                message = report!.summary
             } catch {
                 message = error.localizedDescription
             }
             print("Stem separation test:", message)
             fflush(stdout)
-            await MainActor.run {
+            await MainActor.run { [report] in
                 self.stemTestProgress = nil
                 self.stemTestResult = message
+                // Play from the stems right away, so muting can be tried.
+                if let report, self.fileURL == url {
+                    self.loadStems(report.stems.map { ($0, report.folder.appending(path: "\($0).wav")) })
+                }
             }
         }
     }
@@ -459,8 +478,7 @@ final class AudioPlayer: ObservableObject {
             return
         }
         if currentTime >= duration - 0.01 { currentTime = loopActive ? loopStart! : 0 }
-        schedule(from: currentTime)
-        playerNode.play()
+        startPlayers(from: currentTime)
         isPlaying = true
         startTimer()
     }
@@ -537,16 +555,33 @@ final class AudioPlayer: ObservableObject {
         guard isPlaying else { return }
         let t = time ?? currentPosition()
         currentTime = t
-        playerNode.stop()
-        schedule(from: t)
-        playerNode.play()
+        players.forEach { $0.stop() }
+        startPlayers(from: t)
     }
 
-    private func schedule(from time: Double) {
+    /// Starts the players and schedules the song from `time`, with all tracks on the same sample.
+    private func startPlayers(from time: Double) {
+        players.forEach { $0.play() }
+        var startTime: AVAudioTime?
+        if players.count > 1, let now = trackMixer.lastRenderTime {
+            // Players started one after another have their own clocks. So pick one moment a little
+            // ahead on the mixer's clock, which all of them share, and start each player there.
+            // (play(at:) with a host time drifts apart: time-pitch changes how fast this part runs.)
+            // 0.2 s ahead is more than one render cycle even with large buffers (locked screen) at 2×.
+            startTime = AVAudioTime(sampleTime: now.sampleTime + AVAudioFramePosition(0.2 * sampleRate),
+                                    atRate: sampleRate)
+        }
+        schedule(from: time, at: startTime)
+    }
+
+    private func schedule(from time: Double, at startTime: AVAudioTime?) {
         guard let file else { return }
         generation += 1
         let gen = generation
         var start = AVAudioFramePosition(time * sampleRate)
+        // Each player's own time for the shared start (nil: right away).
+        let when = players.map { player in startTime.flatMap { player.playerTime(forNodeTime: $0) } }
+        scheduleStartSample = when.first??.sampleTime ?? 0
 
         if loopActive, let a = loopStart, let b = loopEnd {
             let la = AVAudioFramePosition(a * sampleRate)
@@ -555,9 +590,11 @@ final class AudioPlayer: ObservableObject {
             if start < la || start >= lb { start = la }
             scheduleStartFrame = start
             scheduledLoop = (la, lb)
-            file.framePosition = 0
-            playerNode.scheduleSegment(file, startingFrame: start,
-                                       frameCount: AVAudioFrameCount(lb - start), at: nil)
+            for (index, (player, track)) in zip(players, files).enumerated() {
+                track.framePosition = 0
+                player.scheduleSegment(track, startingFrame: start,
+                                       frameCount: AVAudioFrameCount(lb - start), at: when[index])
+            }
             // Keep two loop passes queued; each finished pass queues another.
             enqueueLoopPass(gen: gen)
             enqueueLoopPass(gen: gen)
@@ -566,9 +603,7 @@ final class AudioPlayer: ObservableObject {
             scheduledLoop = nil
             let remaining = file.length - scheduleStartFrame
             guard remaining > 0 else { return }
-            playerNode.scheduleSegment(file, startingFrame: scheduleStartFrame,
-                                       frameCount: AVAudioFrameCount(remaining), at: nil,
-                                       completionCallbackType: .dataPlayedBack) { _ in
+            let songEnded: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void = { _ in
                 // The player lives as long as the app, so capturing it strongly is fine.
                 Task { @MainActor in
                     guard self.generation == gen else { return }
@@ -576,34 +611,105 @@ final class AudioPlayer: ObservableObject {
                     self.currentTime = self.duration
                 }
             }
+            for (index, (player, track)) in zip(players, files).enumerated() {
+                let frames = AVAudioFrameCount(remaining)
+                if index == 0 { // only the first track reports the end of the song
+                    player.scheduleSegment(track, startingFrame: scheduleStartFrame, frameCount: frames,
+                                           at: when[index], completionCallbackType: .dataPlayedBack,
+                                           completionHandler: songEnded)
+                } else {
+                    player.scheduleSegment(track, startingFrame: scheduleStartFrame, frameCount: frames,
+                                           at: when[index])
+                }
+            }
         }
     }
 
     private func enqueueLoopPass(gen: Int) {
-        guard let file, let loop = scheduledLoop, generation == gen else { return }
-        playerNode.scheduleSegment(file, startingFrame: loop.start,
-                                   frameCount: AVAudioFrameCount(loop.end - loop.start), at: nil,
-                                   completionCallbackType: .dataConsumed) { _ in
+        guard let loop = scheduledLoop, generation == gen else { return }
+        let passConsumed: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void = { _ in
             Task { @MainActor in self.enqueueLoopPass(gen: gen) }
+        }
+        let frames = AVAudioFrameCount(loop.end - loop.start)
+        for (index, (player, track)) in zip(players, files).enumerated() {
+            if index == 0 { // the first track queues the next pass for all of them
+                player.scheduleSegment(track, startingFrame: loop.start, frameCount: frames, at: nil,
+                                       completionCallbackType: .dataConsumed, completionHandler: passConsumed)
+            } else {
+                player.scheduleSegment(track, startingFrame: loop.start, frameCount: frames, at: nil)
+            }
         }
     }
 
     private func stopInternal() {
         generation += 1
-        playerNode.stop()
+        players.forEach { $0.stop() }
         isPlaying = false
         timer?.invalidate()
         timer = nil
+    }
+
+    /// Replaces the players with one per file. Time-pitch can't convert formats, so it runs in the
+    /// first file's format; the track mixer converts the others, the main mixer converts for the device.
+    private func setTracks(_ newFiles: [AVAudioFile]) {
+        players.forEach { engine.detach($0) }
+        files = newFiles
+        players = newFiles.map { _ in AVAudioPlayerNode() }
+        guard let format = newFiles.first?.processingFormat else { return }
+        sampleRate = format.sampleRate
+        engine.disconnectNodeOutput(trackMixer)
+        engine.disconnectNodeOutput(timePitch)
+        for (player, track) in zip(players, newFiles) {
+            engine.attach(player)
+            engine.connect(player, to: trackMixer, fromBus: 0, toBus: trackMixer.nextAvailableInputBus,
+                           format: track.processingFormat)
+        }
+        engine.connect(trackMixer, to: timePitch, format: format)
+        engine.connect(timePitch, to: engine.mainMixerNode, format: format)
+    }
+
+    // MARK: Stems
+
+    /// Plays the song from separate instrument tracks, which can then be muted.
+    /// The stems must be as long as the song; playback continues where it was.
+    func loadStems(_ tracks: [(name: String, url: URL)]) {
+        let wasPlaying = isPlaying
+        let position = currentPosition()
+        do {
+            let stemFiles = try tracks.map { try AVAudioFile(forReading: $0.url) }
+            stopInternal()
+            setTracks(stemFiles)
+            stems = tracks.map(\.name)
+            mutedStems = []
+            currentTime = position
+            if wasPlaying { play() }
+        } catch {
+            errorMessage = "Could not open the instrument tracks: \(error.localizedDescription)"
+        }
+    }
+
+    func toggleMute(_ stem: String) {
+        if mutedStems.contains(stem) {
+            mutedStems.remove(stem)
+        } else {
+            mutedStems.insert(stem)
+        }
+    }
+
+    private func applyStemVolumes() {
+        for (name, player) in zip(stems, players) {
+            player.volume = mutedStems.contains(name) ? 0 : 1
+        }
     }
 
     // MARK: Position
 
     /// Current playhead position in seconds, derived from the player's sample clock.
     func currentPosition() -> Double {
-        guard isPlaying,
-              let nodeTime = playerNode.lastRenderTime,
-              let playerTime = playerNode.playerTime(forNodeTime: nodeTime) else { return currentTime }
-        let elapsed = max(0, playerTime.sampleTime)
+        guard isPlaying, let player = players.first,
+              let nodeTime = player.lastRenderTime,
+              let playerTime = player.playerTime(forNodeTime: nodeTime) else { return currentTime }
+        let elapsed = max(0, playerTime.sampleTime - scheduleStartSample)
         let frame: AVAudioFramePosition
         if let loop = scheduledLoop {
             let first = loop.end - scheduleStartFrame

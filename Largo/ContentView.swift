@@ -25,12 +25,20 @@ struct ContentView: View {
             } else if isCompact {
                 #if os(iOS)
                 CompactPlayerView(player: player) // iPhone: Podcasts "Now Playing" style
+                    .environment(\.onArtwork, true)
                 #endif
             } else {
                 WidePlayerView(player: player) // Mac and iPad: waveform on top, command bar below
             }
         }
         .padding(isCompact ? 14 : 18)
+        #if os(iOS)
+        .background {
+            if isCompact && player.fileURL != nil { ArtworkBackground(image: player.artwork) }
+        }
+        // Like Apple Music's player: always light on dark, whatever the system setting.
+        .preferredColorScheme(isCompact && player.fileURL != nil ? .dark : nil)
+        #endif
         #if os(macOS)
         .frame(minWidth: 820, minHeight: 460)
         .modifier(HiddenWindowTitle(title: player.songTitle))
@@ -177,4 +185,10 @@ extension Color {
     #else
     static let waveformBackground = Color(uiColor: .systemBackground)
     #endif
+}
+
+extension EnvironmentValues {
+    /// True on the iPhone player, which sits on the blurred cover art: backgrounds there are
+    /// translucent so the song's colors show through, like in Apple Music.
+    @Entry var onArtwork = false
 }

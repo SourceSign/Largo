@@ -105,7 +105,7 @@ struct LargoApp: App {
             Button(player.loopEnabled ? "Disable Loop" : "Enable Loop") { player.loopEnabled.toggle() }
                 .keyboardShortcut("l", modifiers: [])
                 .disabled(!player.hasValidLoop)
-            Button("Clear Loop") { player.clearLoop() }
+            Button("Delete Loop") { player.clearLoop() }
                 .keyboardShortcut("l", modifiers: .shift)
         }
     }

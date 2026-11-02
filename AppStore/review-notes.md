@@ -16,10 +16,10 @@ Largo solves this: it plays any audio file the user owns at a slower (or faster)
 No account, login or setup is required. A demo song ("Largo Demo") is built into the app and opens automatically on first launch, so all features can be tried immediately. It can be reopened at any time: on iPhone, via "Open Demo Song" when no song is open; on iPad and Mac, via the "…" button in the bottom bar → "Open Demo Song".
 
 Main features:
-- Play/pause and skip back/forward 5 seconds with the buttons at the bottom.
+- Play/pause with the buttons at the bottom. iPhone: tap ⏪/⏩ to jump to the start/end, press and hold to rewind/fast forward. iPad and Mac: skip back/forward 5 seconds.
 - Speed: tap "1×" and choose a speed (e.g. 0.7). Swipe left in that popover (iPhone/iPad) for a fine-grained speed ruler. The pitch stays the same.
 - Key: tap the key button (e.g. "G") and use − / + to transpose in semitones; swipe left (iPhone/iPad) for fine tuning in cents. The chord names change with the key.
-- Loop: drag horizontally across the waveform to create a loop. Drag its edges to resize it, drag inside it to move it, and long-press it (right-click on Mac) for "Turn Loop Off" and "Clear Loop".
+- Loop: drag horizontally across the waveform to create a loop. Drag its edges to resize it, drag inside it to move it, and long-press it (right-click on Mac) for "Turn Loop Off" and "Delete Loop". Several loops can be created; tap one to make it the active one.
 - Chords and bars: shown below and on the waveform while the song plays.
 - Own songs: tap the folder button (iPhone/iPad) or press ⌘O (Mac) and choose any audio file (MP3, M4A, WAV, AIFF, FLAC, CAF) from Files, iCloud Drive or Finder.
 

@@ -74,6 +74,9 @@ final class AudioPlayer: ObservableObject {
     @Published var loopStart: Double?
     @Published var loopEnd: Double?
     @Published var loopEnabled = false { didSet { if oldValue != loopEnabled { reschedule() } } }
+    /// More loops besides the active one above. Only the active one plays; tapping another
+    /// makes it the active one.
+    @Published private(set) var otherLoops: [LoopRegion] = []
     /// Recently opened songs for the "Open Recent" menu, newest first.
     @Published private(set) var recentSongs: [RecentSong] = []
 
@@ -217,6 +220,7 @@ final class AudioPlayer: ObservableObject {
             loopStart = nil
             loopEnd = nil
             loopEnabled = false
+            otherLoops = []
             waveform = []
             errorMessage = nil
             chordAnalysis = nil
@@ -402,6 +406,7 @@ final class AudioPlayer: ObservableObject {
             loopEnd = b
             loopEnabled = saved.loopEnabled && hasValidLoop
         }
+        otherLoops = saved.otherLoops ?? []
         seek(to: saved.position)
         if saved.beatsPerBar != nil || saved.downbeatOffset != nil {
             pendingBars = (saved.beatsPerBar, saved.downbeatOffset)
@@ -424,6 +429,7 @@ final class AudioPlayer: ObservableObject {
         settings.loopStart = loopStart
         settings.loopEnd = loopEnd
         settings.loopEnabled = loopEnabled
+        settings.otherLoops = otherLoops.isEmpty ? nil : otherLoops
         if let grid = beatGrid {
             settings.beatsPerBar = grid.beatsPerBar
             settings.downbeatOffset = grid.downbeatOffset
@@ -540,6 +546,47 @@ final class AudioPlayer: ObservableObject {
     /// Jump back to the loop start (or the beginning).
     func returnToStart() { seek(to: loopActive ? loopStart! : 0) }
 
+    /// Jumps to the end of the song, where it stops. With a loop on, the loop starts over.
+    func skipToEnd() {
+        if loopActive {
+            seek(to: loopStart!)
+        } else {
+            stopInternal()
+            currentTime = duration
+        }
+    }
+
+    // MARK: Fast forward and rewind
+
+    private var scanTimer: Timer?
+    private var resumeAfterScan = false
+
+    /// While the ⏪/⏩ button is held: the position moves silently (the waveform follows), faster
+    /// after two seconds. Playback continues from there when the button is let go.
+    func beginScan(forward: Bool) {
+        guard scanTimer == nil else { return }
+        resumeAfterScan = isPlaying
+        if isPlaying {
+            updateCurrentTime()
+            stopInternal()
+        }
+        let start = Date()
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { _ in
+            Task { @MainActor in
+                let speed = Date().timeIntervalSince(start) < 2 ? 4.0 : 12.0 // song seconds per second
+                let t = self.currentTime + (forward ? speed : -speed) / 30
+                self.currentTime = min(max(0, t), self.duration)
+            }
+        }
+    }
+
+    func endScan() {
+        scanTimer?.invalidate()
+        scanTimer = nil
+        if resumeAfterScan && currentTime < duration { play() }
+        resumeAfterScan = false
+    }
+
     // MARK: Loop editing
 
     func setLoopStartHere() {
@@ -569,6 +616,37 @@ final class AudioPlayer: ObservableObject {
         loopEnd = nil
         loopEnabled = false
         loopChanged()
+    }
+
+    /// A new loop becomes the active one; the previous active loop is kept as another loop.
+    func addLoop(start: Double, end: Double) {
+        keepActiveLoop()
+        setLoop(start: start, end: end)
+    }
+
+    /// Makes another loop the active one (and turns looping on); the previous active loop is kept.
+    func activateLoop(_ loop: LoopRegion) {
+        otherLoops.removeAll { $0.id == loop.id }
+        keepActiveLoop()
+        setLoop(start: loop.start, end: loop.end)
+    }
+
+    func deleteLoop(_ loop: LoopRegion) {
+        otherLoops.removeAll { $0.id == loop.id }
+    }
+
+    /// 1, 2, 3… by position in the song, counting the active loop too; nil while there's only one.
+    func loopNumber(start: Double) -> Int? {
+        var starts = otherLoops.map(\.start)
+        if let a = loopStart, hasValidLoop { starts.append(a) }
+        guard starts.count > 1 else { return nil }
+        return starts.sorted().firstIndex(of: start).map { $0 + 1 }
+    }
+
+    private func keepActiveLoop() {
+        if let a = loopStart, let b = loopEnd, hasValidLoop {
+            otherLoops.append(LoopRegion(start: a, end: b))
+        }
     }
 
     private func loopChanged() {

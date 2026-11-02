@@ -14,8 +14,9 @@ part until you've got it. Everything runs on the device; Largo collects no data.
   lines, bar numbers and a chord lane underneath. Tap to jump, tap a chord to jump to it, pinch or
   ⌘+/⌘− to zoom.
 - **Loops**, like regions in Capo: drag across the waveform to create one, drag its edges to resize
-  it, drag inside it to move it. Long-press (right-click on the Mac) for *Turn Loop Off* and
-  *Clear Loop*. Playback repeats the loop without gaps.
+  it, drag inside it to move it. A song can have several loops; one is active, and tapping another
+  makes it the active one. Long-press (right-click on the Mac) for *Turn Loop Off*, *Use This Loop*
+  and *Delete Loop*. Playback repeats the active loop without gaps.
 - **Chord, key, tempo and bar detection** (see below). Chords snap to beats. On Mac and iPad the
   "…" menu switches between 3/4 and 4/4 and moves the bar lines if the downbeat was guessed wrong.
 - **Remembers every song**: speed, key, loop, bars, position and zoom are restored when a song is
@@ -26,8 +27,9 @@ part until you've got it. Everything runs on the device; Largo collects no data.
 ### Layouts
 
 - **iPhone** – in the style of the Podcasts "Now Playing" screen: the waveform as a square
-  "cover", title with key and tempo, a song overview as the progress bar, one row of controls
-  (1× · −5 s · play · +5 s · key) and the system volume slider.
+  "cover", title with key and tempo, a time slider marking the loops, one row of controls
+  (1× · ⏪ · play · ⏩ · key; tap ⏪/⏩ to jump to the start/end, hold to rewind/fast forward) and the
+  system volume slider, on a background of the blurred cover art.
 - **iPad and Mac** – in the style of Podcasts on the Mac: the waveform fills the window, with a
   rounded command bar at the bottom (transport, cover/title/progress, "…" menu, AirPlay, volume).
   In a narrow iPad split view, the iPhone layout is used.

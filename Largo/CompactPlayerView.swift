@@ -19,6 +19,7 @@ struct CompactPlayerView: View {
                 Button { player.isImporterPresented = true } label: {
                     Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
                 }
+                .foregroundStyle(.primary) // white on the cover-art background, like the other controls
             }
             .padding(.bottom, 6)
 
@@ -75,10 +76,7 @@ struct CompactPlayerView: View {
         HStack {
             SpeedButton(player: player).frame(width: 56)
             Spacer()
-            Button { player.skip(by: -5) } label: {
-                Image(systemName: "gobackward.5").font(.system(size: 30))
-            }
-            .accessibilityLabel("Back 5 seconds")
+            ScanButton(player: player, forward: false)
             Spacer()
             Button { player.togglePlay() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -87,10 +85,7 @@ struct CompactPlayerView: View {
             }
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Spacer()
-            Button { player.skip(by: 5) } label: {
-                Image(systemName: "goforward.5").font(.system(size: 30))
-            }
-            .accessibilityLabel("Forward 5 seconds")
+            ScanButton(player: player, forward: true)
             Spacer()
             KeyButton(player: player).frame(width: 56)
         }
@@ -99,9 +94,83 @@ struct CompactPlayerView: View {
     }
 }
 
+/// ⏪ and ⏩ like in Apple Music: tap to jump to the beginning or the end, press and hold to
+/// rewind or fast forward.
+struct ScanButton: View {
+    @ObservedObject var player: AudioPlayer
+    let forward: Bool
+    @State private var isPressed = false
+    @State private var isScanning = false
+    @State private var holdTask: Task<Void, Never>?
+
+    var body: some View {
+        Image(systemName: forward ? "forward.fill" : "backward.fill")
+            .font(.system(size: 30))
+            .frame(width: 56, height: 56)
+            .contentShape(Rectangle())
+            .scaleEffect(isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: isPressed)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !isPressed else { return }
+                        isPressed = true
+                        // Held long enough: start scanning; let go before that: it's a tap.
+                        holdTask = Task {
+                            try? await Task.sleep(for: .milliseconds(350))
+                            guard !Task.isCancelled else { return }
+                            isScanning = true
+                            player.beginScan(forward: forward)
+                        }
+                    }
+                    .onEnded { _ in
+                        holdTask?.cancel()
+                        holdTask = nil
+                        isPressed = false
+                        if isScanning {
+                            isScanning = false
+                            player.endScan()
+                        } else if forward {
+                            player.skipToEnd()
+                        } else {
+                            player.returnToStart()
+                        }
+                    }
+            )
+            .sensoryFeedback(.impact(weight: .light), trigger: isScanning) { _, new in new }
+            .accessibilityElement()
+            .accessibilityLabel(forward ? "Skip to End" : "Back to Start")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { forward ? player.skipToEnd() : player.returnToStart() }
+            .accessibilityAction(named: forward ? "Forward 5 seconds" : "Back 5 seconds") {
+                player.skip(by: forward ? 5 : -5)
+            }
+    }
+}
+
+/// The player's background, like in Apple Music: the cover art filling the screen, strongly
+/// blurred and a little darkened, so the song's colors fill the screen.
+struct ArtworkBackground: View {
+    let image: Image?
+
+    var body: some View {
+        GeometryReader { geo in
+            (image ?? Image(.defaultCover))
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .blur(radius: 70, opaque: true)
+                .saturation(0.9)
+                .overlay(Color.black.opacity(0.4))
+                .clipped()
+        }
+        .ignoresSafeArea()
+    }
+}
+
 /// Position in the song, like the progress slider in Music and Podcasts: thin, thicker while dragged,
 /// and it moves by how far you drag. The song jumps when you let go (while dragging only the times
-/// follow), so playback doesn't stutter. The loop is marked on the track.
+/// follow), so playback doesn't stutter. The loops are marked on the track (the active one stronger).
 struct PositionSlider: View {
     @ObservedObject var player: AudioPlayer
     @State private var dragStartTime: Double?
@@ -120,6 +189,12 @@ struct PositionSlider: View {
                     Rectangle()
                         .fill(Color.primary.opacity(isDragging ? 0.85 : 0.6))
                         .frame(width: CGFloat(time / duration) * width)
+                    ForEach(player.otherLoops) { loop in
+                        Rectangle()
+                            .fill(Color.brand.opacity(0.2))
+                            .frame(width: max(2, CGFloat((loop.end - loop.start) / duration) * width))
+                            .offset(x: CGFloat(loop.start / duration) * width)
+                    }
                     if let a = player.loopStart, let b = player.loopEnd {
                         Rectangle()
                             .fill(Color.brand.opacity(player.loopEnabled ? 0.6 : 0.3))

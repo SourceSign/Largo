@@ -115,7 +115,7 @@ struct CommandBar: View {
             Divider()
             Toggle("Loop", isOn: $player.loopEnabled)
                 .disabled(!player.hasValidLoop)
-            Button("Clear Loop") { player.clearLoop() }
+            Button("Delete Loop") { player.clearLoop() }
                 .disabled(player.loopStart == nil && player.loopEnd == nil)
             Divider()
             Button("Open…") { player.isImporterPresented = true }
@@ -151,6 +151,14 @@ struct SongProgressBar: View {
             let fraction = player.duration > 0 ? CGFloat(player.currentTime / player.duration) : 0
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.12))
+                if player.duration > 0 {
+                    ForEach(player.otherLoops) { loop in
+                        Capsule()
+                            .fill(Color.brand.opacity(0.15))
+                            .frame(width: max(3, CGFloat((loop.end - loop.start) / player.duration) * width))
+                            .offset(x: CGFloat(loop.start / player.duration) * width)
+                    }
+                }
                 if let a = player.loopStart, let b = player.loopEnd, player.duration > 0 {
                     Capsule()
                         .fill(Color.brand.opacity(player.loopEnabled ? 0.5 : 0.25))

@@ -19,6 +19,8 @@ struct SongSettings: Codable, Equatable {
     var loopStart: Double?
     var loopEnd: Double?
     var loopEnabled = false
+    /// Further loops besides the one above, which is the active one.
+    var otherLoops: [LoopRegion]?
     /// Time signature and bar-line position (as detected, or as corrected by the user).
     var beatsPerBar: Int?
     var downbeatOffset: Int?
@@ -27,6 +29,13 @@ struct SongSettings: Codable, Equatable {
     /// Instruments the user muted, and the levels of the others (see AudioPlayer.mutedStems).
     var mutedStems: [String]?
     var stemVolumes: [String: Float]?
+}
+
+/// A loop that isn't the active one (see AudioPlayer.otherLoops).
+struct LoopRegion: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var start: Double
+    var end: Double
 }
 
 /// Songs Largo has opened, with their settings, in the app's own storage:

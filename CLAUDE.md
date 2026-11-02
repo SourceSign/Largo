@@ -73,8 +73,10 @@ cd LargoCore && swift test
 - **Audio graph:** `AVAudioUnitTimePitch` can't convert formats, so on load both of its
   connections are re-made with the file's processing format; the mixer converts to the device.
 - **Loops:** drag on the waveform creates a loop, edges resize, inside moves; long-press/right-click
-  opens Turn Loop Off / Clear Loop. The player's loop only updates when a drag ends.
-  `setLoop` reschedules audio, so don't call it on every drag change.
+  opens Turn Loop Off / Use This Loop / Delete Loop. `loopStart`/`loopEnd`/`loopEnabled` are the
+  *active* loop (playback, shortcuts); `otherLoops` holds the rest, and touching one swaps it in
+  (`activateLoop`) once the touch drags or ends, so a long press can still open its menu.
+  The player's loop only updates when a drag ends: `setLoop` reschedules audio.
 - **Song library** (`SongLibrary.swift`): a song's ID is a SHA-256 fingerprint of
   title + artist + duration (rounded to the second) – deliberately simple (KISS); unknown songs
   just start fresh. Settings JSON in Application Support/Songs. iOS copies the audio into the

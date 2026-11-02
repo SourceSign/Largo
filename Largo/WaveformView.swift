@@ -251,8 +251,11 @@ struct ScrollingTimelineView: View {
                 if dragStartX != g.startLocation.x { beginTouch(at: g.startLocation, map: map) }
                 let distance = abs(g.translation.width)
                 if drag != nil {
-                    // Resizing or moving (right away), or drawing after a hold.
-                    guard dragMoved || distance > 3 else { return }
+                    // Resizing or moving (right away), or drawing after a hold. Moving by the label
+                    // needs a clear drag: a finger wobbles a little when it only taps the label.
+                    let threshold: CGFloat = if case .move = drag { 10 } else { 3 }
+                    guard dragMoved || distance > threshold else { return }
+                    holdTask?.cancel()
                     dragMoved = true
                     activateTouchedLoop()
                     updateDraft(to: map.time(g.location.x))
@@ -271,6 +274,11 @@ struct ScrollingTimelineView: View {
                 holdTask?.cancel()
                 if isScrolling {
                     player.endScrub()
+                } else if case .move(let start, _, _) = drag, dragMoved, let loop = draftLoop,
+                          abs(loop.start - start) < 0.001, let target = labelTarget(at: g.startLocation, map: map) {
+                    // Dragged so little that the loop stayed on its beat: it was meant as a tap.
+                    touchedLoop = nil
+                    menuLoop = target
                 } else if dragMoved, let loop = draftLoop, loop.end - loop.start >= minimumLoopLength {
                     if case .newLoop = drag {
                         player.addLoop(start: loop.start, end: loop.end) // the previous loop stays
@@ -328,6 +336,17 @@ struct ScrollingTimelineView: View {
                 touchedLoop = loop
                 drag = .move(start: loop.start, end: loop.end, grabbedAt: t)
             }
+            // Held on the label without dragging: the menu, like holding inside the loop.
+            holdTask = Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, !dragMoved else { return }
+                isHeld = true
+                holdCount += 1
+                touchedLoop = nil
+                drag = nil
+                menuLoop = target
+            }
+            return
         }
         guard drag == nil else { return }
         holdTask = Task {

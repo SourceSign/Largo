@@ -117,6 +117,10 @@ struct CommandBar: View {
             Divider()
             Button("Open…") { player.isImporterPresented = true }
             Button("Open Demo Song") { player.openDemoSong() }
+            #if DEBUG
+            Divider()
+            Button("Separate Stems (Test)") { player.runStemSeparationTest() }
+            #endif
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title3)

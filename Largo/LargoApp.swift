@@ -36,6 +36,7 @@ struct LargoApp: App {
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-open"), args.indices.contains(i + 1) {
             player.load(url: URL(fileURLWithPath: args[i + 1]))
+            if args.contains("-separateStems") { player.runStemSeparationTest() }
             return
         }
         #endif

@@ -261,6 +261,36 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Stem separation test (see StemSeparator): progress while it runs.
+    @Published private(set) var stemTestProgress: Double?
+    /// Stem separation test: the result, shown in an alert.
+    @Published var stemTestResult: String?
+
+    func runStemSeparationTest() {
+        guard let url = fileURL, stemTestProgress == nil else { return }
+        stemTestProgress = 0
+        let name = songTitle
+        Task.detached(priority: .userInitiated) {
+            let message: String
+            do {
+                let report = try StemSeparator.separate(url: url, name: name) { p in
+                    Task { @MainActor in self.stemTestProgress = p }
+                }
+                message = report.summary
+            } catch {
+                message = error.localizedDescription
+            }
+            print("Stem separation test:", message)
+            fflush(stdout)
+            await MainActor.run {
+                self.stemTestProgress = nil
+                self.stemTestResult = message
+            }
+        }
+    }
+    #endif
+
     /// Reads title, artist and cover art, then looks the song up in the library.
     private func loadMetadata(url: URL, librarySong: SongSettings?) {
         artwork = nil

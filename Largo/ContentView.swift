@@ -52,23 +52,6 @@ struct ContentView: View {
         } message: {
             Text(player.errorMessage ?? "")
         }
-        #if DEBUG
-        .overlay(alignment: .top) {
-            if let progress = player.stemTestProgress {
-                Text("Separating stems… \(Int(progress * 100)) %")
-                    .font(.callout.monospacedDigit())
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-            }
-        }
-        .alert("Stem Separation Test", isPresented: Binding(get: { player.stemTestResult != nil },
-                                                            set: { if !$0 { player.stemTestResult = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(player.stemTestResult ?? "")
-        }
-        #endif
     }
 
     // MARK: Sections

@@ -326,11 +326,28 @@ struct StemsButton: View {
 
     var body: some View {
         Button { isPresented = true } label: {
-            Image(systemName: "square.3.layers.3d")
-                .font(.title3)
-                .foregroundStyle(player.mutedStems.isEmpty ? Color.transport : Color.brand)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+            Group {
+                if let progress = player.stemProgress {
+                    // A ring that fills up, like a download in the App Store
+                    // (the circular ProgressView only spins on iOS).
+                    ZStack {
+                        Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
+                        Circle().trim(from: 0, to: progress)
+                            .stroke(Color.brand, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 0.3), value: progress)
+                    }
+                    .frame(width: 20, height: 20)
+                    .accessibilityLabel("Separating instruments")
+                    .accessibilityValue("\(Int(progress * 100)) percent")
+                } else {
+                    Image(systemName: "square.3.layers.3d")
+                        .font(.title3)
+                        .foregroundStyle(player.mutedStems.isEmpty ? Color.transport : Color.brand)
+                }
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Instruments")
@@ -350,6 +367,16 @@ struct StemsPopover: View {
             Text("Instruments")
                 .font(.headline)
                 .padding(.bottom, 6)
+            if let progress = player.stemProgress {
+                // Each song is separated once; the instruments are kept for the recent songs.
+                Text("Separating the song into instruments… \(Int(progress * 100)) %")
+                    .font(.callout)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ProgressView(value: progress)
+                    .tint(Color.brand)
+            }
             ForEach(orderedStems, id: \.self) { stem in
                 let muted = player.mutedStems.contains(stem)
                 Button { player.toggleMute(stem) } label: {

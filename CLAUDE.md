@@ -18,13 +18,17 @@ Version 1.0 is in App Store review / TestFlight.
   - `CompactPlayerView.swift` – iPhone layout (Podcasts "Now Playing" style).
   - `WidePlayerView.swift` – Mac and iPad layout: waveform on top, rounded `CommandBar` at the bottom.
   - `WaveformView.swift` – scrolling waveform (`ScrollingTimelineView`), loop editing, overview.
+  - `StemSeparator.swift` – splits a song into instruments with the Demucs model (Core ML) on the
+    device; STFT/inverse STFT in vDSP, stems written as AAC.
   - `ChordLaneView.swift`, `PlaybackPopovers.swift` (1× and key buttons + popovers, `TickRuler`,
-    `CoverArt`), `MusicSlider.swift`, `SongLibrary.swift`, `ContentView.swift` (picks the layout),
+    `CoverArt`, `StemsButton` with the instruments popover), `MusicSlider.swift`, `SongLibrary.swift`, `ContentView.swift` (picks the layout),
     `LargoApp.swift` (scenes, menu commands/shortcuts), `Previews.swift` (sample data, DEBUG only).
 - `LargoCore/` – local Swift package (no UI): `WaveformAnalyzer`, `ChordAnalyzer`,
   `BeatAnalyzer`, `SongAnalyzer`, model types (`Chord`, `ChordAnalysis`, `BeatGrid`, … – Codable).
 - `Design/` – scripts that generate assets: `make-app-icon.swift` (all icon sizes),
   `make-demo-song.sh` (+ `.py`, `tag-audio.swift`) for `Largo/LargoDemo.m4a`.
+- `Experiments/StemSeparation/` – Python scripts that convert Demucs to Core ML
+  (`convert.py htdemucs_6s` → copy to `Largo/Demucs.mlpackage`) and the feasibility test results.
 - `AppStore/` – store text, privacy policy (also published at https://sourcesign.de/largo/privacy/
   via the Hugo site in `~/Documents/Work/hugo/hugo4SourceSign`), review notes, screenshots.
 
@@ -80,6 +84,15 @@ cd LargoCore && swift test
 - **Analysis cache:** waveform + `SongAnalysis` in Caches/Songs. When chord/beat detection or
   waveform output changes, **bump `SongLibrary.analysisVersion`** so old results are recomputed;
   `cleanUpCaches()` deletes outdated versions at launch.
+- **Stems:** when a song is opened, its stems (vocals, guitar, piano – shown as "Keys" –, bass,
+  drums, other) come from Caches/Songs/<id>.stems-v1 or are separated in the background
+  (~40 s per song on an iPhone, ~18 s on an M2). One `AVAudioPlayerNode` per stem, all mixed
+  before time-pitch. They must start on the same sample of the *mixer's* clock
+  (`startPlayers`): `play(at:)` with a host time drifts apart once time-pitch changes the speed.
+  The Neural Engine gives wrong results, so the model runs on `.cpuAndGPU`; iOS doesn't allow GPU
+  work in the background, so an interrupted separation restarts when the app becomes active.
+  Stems are kept for the 10 recent songs; bump `SongLibrary.stemsVersion` when the model changes.
+  Demucs is MIT-licensed: its license text must be shown in the app.
 - **Detection quality:** works well on the demo; on real recordings, sustained notes and the 7th
   overtone can produce false seventh chords. A global `seventhWeight` change loses real 7ths
   (tests fail) – tune on real songs before changing the analyzer.
@@ -101,7 +114,7 @@ cd LargoCore && swift test
 
 ## Ideas for later
 
-Stem separation on device (Demucs → Core ML, feasibility test first), song list with delete on
+Song list with delete on
 iPhone, import from the Music library (non-DRM files), German localization, loop snapping to
 beats, dark-mode contrast of the played waveform inside a loop, the key button showing "♮"
 while the analysis is still running.

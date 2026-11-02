@@ -1,11 +1,10 @@
-#if DEBUG
 import AVFoundation
 import Accelerate
 import CoreML
 
-/// Feasibility test for stem separation (see Experiments/StemSeparation/README.md): splits a song
-/// into instruments (drums, bass, vocals, guitar, piano, other) with the Demucs model (`Demucs.mlpackage`, not in git) and
-/// writes the stems as WAV files to Documents/Stems. DEBUG builds only.
+/// Splits a song into instruments (stems) with the Demucs model (`Demucs.mlpackage`, made by
+/// Experiments/StemSeparation/convert.py), on the device. The stems are written as AAC files
+/// (sample-accurate, about 5 MB each per 4 minutes) while the separation runs.
 ///
 /// Core ML runs only Demucs' network; the STFT before it and the inverse STFT after it are
 /// done here, matching `torch.stft`/`torch.istft` as Demucs calls them.
@@ -18,21 +17,7 @@ nonisolated enum StemSeparator {
     static let hop = 1024
     static let bins = 2048 // the model drops the Nyquist bin
     static let frames = 336 // segment / hop, rounded up
-
-    struct Report {
-        var audioSeconds: Double
-        var loadSeconds: Double
-        var totalSeconds: Double
-        var networkSeconds: Double
-        var folder: URL
-        var stems: [String]
-
-        var summary: String {
-            String(format: "%.0f s of audio separated in %.1f s (%.1f× real time).\nNetwork: %.1f s, model loading: %.1f s.\n\nStems: %@",
-                   audioSeconds, totalSeconds, audioSeconds / totalSeconds, networkSeconds, loadSeconds,
-                   folder.path)
-        }
-    }
+    static let fileExtension = "m4a"
 
     enum Failure: LocalizedError {
         case modelMissing, unreadable
@@ -44,8 +29,10 @@ nonisolated enum StemSeparator {
         }
     }
 
-    static func separate(url: URL, name: String, progress: @escaping @Sendable (Double) -> Void) throws -> Report {
-        var start = Date()
+    /// Separates the song into `folder` (one `<stem>.m4a` per instrument) and returns the stem names.
+    /// Throws CancellationError when the task is cancelled.
+    static func separate(url: URL, into folder: URL, progress: @escaping @Sendable (Double) -> Void) throws -> [String] {
+        let start = Date()
         guard let modelURL = Bundle.main.url(forResource: "Demucs", withExtension: "mlmodelc") else { throw Failure.modelMissing }
         let config = MLModelConfiguration()
         config.computeUnits = .cpuAndGPU // the Neural Engine produces garbage (fp16 overflow)
@@ -53,29 +40,26 @@ nonisolated enum StemSeparator {
         // The stem names are stored in the model by convert.py (4 or 6, depending on the model).
         let metadata = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String]
         guard let stems = metadata?["stems"]?.components(separatedBy: ",") else { throw Failure.modelMissing }
-        let loadSeconds = Date().timeIntervalSince(start)
 
-        start = Date()
-        let audio = try readStereo(url: url)
-        let n = audio[0].count
+        let (mix, mean, std) = try normalizedStereo(url: url)
+        let n = mix[0].count
 
-        // Demucs normalizes the song as a whole before separating it.
-        let mono = vDSP.multiply(0.5, vDSP.add(audio[0], audio[1]))
-        let mean = vDSP.mean(mono)
-        let std = (vDSP.sumOfSquares(vDSP.add(-mean, mono)) / Float(n - 1)).squareRoot()
-        let mix = audio.map { vDSP.multiply(1 / std, vDSP.add(-mean, $0)) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let writers = try stems.map { try StemWriter(url: folder.appending(path: "\($0).\(fileExtension)"), mean: mean, std: std) }
 
         let stft = try STFT()
         let mixInput = try MLMultiArray(shape: [1, 2, segment as NSNumber], dataType: .float32)
         let specInput = try MLMultiArray(shape: [1, 4, bins as NSNumber, frames as NSNumber], dataType: .float32)
         // Triangular cross-fade weights, as in demucs.apply.
         let weight = (0..<segment).map { Float($0 < segment / 2 ? $0 + 1 : segment - $0) }
-        var out = [[Float]](repeating: [Float](repeating: 0, count: n), count: stems.count * 2)
-        var total = [Float](repeating: 0, count: n)
-        var networkSeconds = 0.0
+        // Only one segment is kept: once the next segment starts, the samples before it are final
+        // and get written, so memory doesn't grow with the song's length.
+        var window = [[Float]](repeating: [Float](repeating: 0, count: segment), count: stems.count * 2)
+        var windowWeight = [Float](repeating: 0, count: segment)
 
         var offset = 0
         while true {
+            try Task.checkCancellation()
             let count = min(segment, n - offset)
             for channel in 0..<2 {
                 var chunk = [Float](repeating: 0, count: segment)
@@ -85,9 +69,7 @@ nonisolated enum StemSeparator {
                 stft.forward(chunk, into: specInput, channel: channel)
             }
 
-            let networkStart = Date()
             let result = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["mix": mixInput, "spec": specInput]))
-            networkSeconds += Date().timeIntervalSince(networkStart)
             guard let specOut = result.featureValue(for: "spec_out")?.multiArrayValue,
                   let waveOut = result.featureValue(for: "wave_out")?.multiArrayValue else { throw Failure.unreadable }
 
@@ -99,32 +81,33 @@ nonisolated enum StemSeparator {
                         var samples = stft.inverse(specOut, stem: stem, channel: channel)
                         let row = wave.baseAddress! + stem * waveStrides[1] + channel * waveStrides[2]
                         vDSP_vadd(samples, 1, row, vDSP_Stride(waveStrides[3]), &samples, 1, vDSP_Length(segment))
-                        out[stem * 2 + channel].withUnsafeMutableBufferPointer { o in
-                            let dst = o.baseAddress! + offset
-                            vDSP_vma(samples, 1, weight, 1, dst, 1, dst, 1, vDSP_Length(count))
+                        window[stem * 2 + channel].withUnsafeMutableBufferPointer { w in
+                            vDSP_vma(samples, 1, weight, 1, w.baseAddress!, 1, w.baseAddress!, 1, vDSP_Length(count))
                         }
                     }
                 }
             }
-            total.withUnsafeMutableBufferPointer { t in
-                vDSP_vadd(t.baseAddress! + offset, 1, weight, 1, t.baseAddress! + offset, 1, vDSP_Length(count))
+            windowWeight.withUnsafeMutableBufferPointer { w in
+                vDSP_vadd(w.baseAddress!, 1, weight, 1, w.baseAddress!, 1, vDSP_Length(count))
             }
 
+            let isLast = offset + segment >= n
+            let final = isLast ? count : stride
+            for (index, writer) in writers.enumerated() {
+                try writer.write(left: window[index * 2], right: window[index * 2 + 1], weight: windowWeight, count: final)
+            }
             progress(Double(offset + count) / Double(n))
-            if offset + segment >= n { break }
+            if isLast { break }
+
+            // Move the overlap to the front for the next segment.
+            for i in window.indices { window[i] = Array(window[i][stride...]) + [Float](repeating: 0, count: stride) }
+            windowWeight = Array(windowWeight[stride...]) + [Float](repeating: 0, count: stride)
             offset += stride
         }
-
-        let folder = URL.documentsDirectory.appending(path: "Stems/\(name)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (index, stem) in stems.enumerated() {
-            let channels = (0..<2).map { vDSP.add(mean, vDSP.multiply(std, vDSP.divide(out[index * 2 + $0], total))) }
-            try writeWAV(channels, to: folder.appending(path: "\(stem).wav"))
-        }
-
-        return Report(audioSeconds: Double(n) / sampleRate, loadSeconds: loadSeconds,
-                      totalSeconds: Date().timeIntervalSince(start), networkSeconds: networkSeconds, folder: folder,
-                      stems: stems)
+        #if DEBUG
+        print(String(format: "Stems: %.0f s of audio separated in %.1f s", Double(n) / sampleRate, Date().timeIntervalSince(start)))
+        #endif
+        return stems
     }
 
     // MARK: Audio files
@@ -168,19 +151,44 @@ nonisolated enum StemSeparator {
         return [left, right]
     }
 
-    private static func writeWAV(_ channels: [[Float]], to url: URL) throws {
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate,
-                                       AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16,
-                                       AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
-        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let length = channels[0].count
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(length)),
-              let data = buffer.floatChannelData else { throw Failure.unreadable }
-        buffer.frameLength = AVAudioFrameCount(length)
-        for c in 0..<2 {
-            channels[c].withUnsafeBufferPointer { data[c].update(from: $0.baseAddress!, count: length) }
+    /// The song as two channels at 44.1 kHz, normalized like Demucs does (by the mean and standard
+    /// deviation of the whole song), plus that mean and deviation to undo it.
+    private static func normalizedStereo(url: URL) throws -> (mix: [[Float]], mean: Float, std: Float) {
+        let audio = try readStereo(url: url)
+        let n = audio[0].count
+        guard n > 1 else { throw Failure.unreadable }
+        let mono = vDSP.multiply(0.5, vDSP.add(audio[0], audio[1]))
+        let mean = vDSP.mean(mono)
+        let std = max((vDSP.sumOfSquares(vDSP.add(-mean, mono)) / Float(n - 1)).squareRoot(), 1e-8)
+        return (audio.map { vDSP.multiply(1 / std, vDSP.add(-mean, $0)) }, mean, std)
+    }
+
+    /// Writes one stem as AAC, piece by piece.
+    private final class StemWriter {
+        let file: AVAudioFile
+        let mean: Float
+        let std: Float
+
+        init(url: URL, mean: Float, std: Float) throws {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: StemSeparator.sampleRate,
+                                           AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000]
+            file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            self.mean = mean
+            self.std = std
         }
-        try file.write(from: buffer)
+
+        /// Writes the first `count` samples: the cross-faded sum divided by the summed weights, de-normalized.
+        func write(left: [Float], right: [Float], weight: [Float], count: Int) throws {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(count)),
+                  let data = buffer.floatChannelData else { throw Failure.unreadable }
+            buffer.frameLength = AVAudioFrameCount(count)
+            var mean = mean, std = std
+            for (c, samples) in [left, right].enumerated() {
+                vDSP_vdiv(weight, 1, samples, 1, data[c], 1, vDSP_Length(count))
+                vDSP_vsmsa(data[c], 1, &std, &mean, data[c], 1, vDSP_Length(count))
+            }
+            try file.write(from: buffer)
+        }
     }
 
     // MARK: STFT
@@ -292,4 +300,3 @@ nonisolated enum StemSeparator {
         }
     }
 }
-#endif

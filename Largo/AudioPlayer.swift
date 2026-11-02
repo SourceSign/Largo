@@ -64,6 +64,8 @@ final class AudioPlayer: ObservableObject {
     /// Instruments the song is separated into (empty while it plays as one track), and which are muted.
     @Published private(set) var stems: [String] = []
     @Published var mutedStems: Set<String> = [] { didSet { applyStemVolumes() } }
+    /// The instruments button shows up once there are stems, or while they're being separated.
+    var hasStems: Bool { !stems.isEmpty || stemProgress != nil }
 
     @Published var loopStart: Double?
     @Published var loopEnd: Double?
@@ -142,6 +144,9 @@ final class AudioPlayer: ObservableObject {
                 rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
             Task { @MainActor in self.handleInterruption(type: type, shouldResume: options.contains(.shouldResume)) }
         }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.resumeStemSeparation() }
+        }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
                 .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
@@ -183,6 +188,7 @@ final class AudioPlayer: ObservableObject {
     func load(url: URL, librarySong: SongSettings? = nil) {
         saveSongSettings() // keep the previous song's state
         stopInternal()
+        cancelStemSeparation()
         songID = nil
         songSettings = nil
         pendingBars = nil
@@ -267,48 +273,66 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    #if DEBUG
-    /// Stem separation test (see StemSeparator): progress while it runs.
-    @Published private(set) var stemTestProgress: Double?
-    /// Stem separation test: the result, shown in an alert.
-    @Published var stemTestResult: String?
+    // MARK: Stem separation
 
-    func runStemSeparationTest() {
-        guard let url = fileURL, stemTestProgress == nil else { return }
-        let name = songTitle
-        // Stems from an earlier run are loaded right away (delete the folder to separate again).
-        let folder = URL.documentsDirectory.appending(path: "Stems/\(name)", directoryHint: .isDirectory)
-        let existing = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "wav" }
-        if !existing.isEmpty {
-            loadStems(existing.map { ($0.deletingPathExtension().lastPathComponent, $0) })
+    /// 0...1 while the song is being separated into instruments, nil otherwise.
+    @Published private(set) var stemProgress: Double?
+    private var stemTask: Task<Void, Never>?
+    /// Identifies the running separation, so a cancelled one can't clear the state of a newer one.
+    private var stemTaskID = UUID()
+
+    /// Plays the song from its instruments: from the cache, or after separating it in the background.
+    private func loadOrSeparateStems(url: URL, id: String) {
+        cancelStemSeparation()
+        if let cached = SongLibrary.cachedStems(for: id) {
+            loadStems(cached)
+            mutedStems = Set(songSettings?.mutedStems ?? []).intersection(stems)
             return
         }
-        stemTestProgress = 0
-        Task.detached(priority: .userInitiated) {
-            let message: String
-            var report: StemSeparator.Report?
+        let taskID = UUID()
+        stemTaskID = taskID
+        stemProgress = 0
+        // Each separation writes to its own folder, so a cancelled one can't touch the next one's files.
+        let folder = SongLibrary.cacheFolder.appendingPathComponent("\(id).stems-partial-\(taskID.uuidString)",
+                                                                  isDirectory: true)
+        stemTask = Task.detached(priority: .utility) {
+            let finished: Bool
             do {
-                report = try StemSeparator.separate(url: url, name: name) { p in
-                    Task { @MainActor in self.stemTestProgress = p }
+                _ = try StemSeparator.separate(url: url, into: folder) { p in
+                    Task { @MainActor in if self.stemTaskID == taskID { self.stemProgress = p } }
                 }
-                message = report!.summary
+                try SongLibrary.finishStems(from: folder, for: id)
+                finished = true
             } catch {
-                message = error.localizedDescription
+                // Cancelled (another song was opened) or failed, e.g. because iOS doesn't allow GPU work
+                // in the background. It's tried again when the song is opened or the app becomes active.
+                try? FileManager.default.removeItem(at: folder)
+                finished = false
             }
-            print("Stem separation test:", message)
-            fflush(stdout)
-            await MainActor.run { [report] in
-                self.stemTestProgress = nil
-                self.stemTestResult = message
-                // Play from the stems right away, so muting can be tried.
-                if let report, self.fileURL == url {
-                    self.loadStems(report.stems.map { ($0, report.folder.appending(path: "\($0).wav")) })
+            await MainActor.run {
+                guard self.stemTaskID == taskID else { return }
+                self.stemTask = nil
+                self.stemProgress = nil
+                if finished, self.songID == id, let stems = SongLibrary.cachedStems(for: id) {
+                    self.loadStems(stems)
+                    self.mutedStems = Set(self.songSettings?.mutedStems ?? []).intersection(self.stems)
                 }
             }
         }
     }
-    #endif
+
+    private func cancelStemSeparation() {
+        stemTask?.cancel()
+        stemTask = nil
+        stemTaskID = UUID()
+        stemProgress = nil
+    }
+
+    /// Starts a separation that didn't finish (iOS stops GPU work in the background).
+    private func resumeStemSeparation() {
+        guard stemTask == nil, stems.isEmpty, let url = fileURL, let id = songID else { return }
+        loadOrSeparateStems(url: url, id: id)
+    }
 
     /// Reads title, artist and cover art, then looks the song up in the library.
     private func loadMetadata(url: URL, librarySong: SongSettings?) {
@@ -361,6 +385,7 @@ final class AudioPlayer: ObservableObject {
         SongLibrary.noteRecent(id)
         refreshRecentSongs()
         loadWaveformAndAnalysis(url: url, id: id)
+        loadOrSeparateStems(url: url, id: id)
     }
 
     private func apply(_ saved: SongSettings) {
@@ -401,6 +426,8 @@ final class AudioPlayer: ObservableObject {
         }
         settings.position = isPlaying ? currentPosition() : currentTime
         settings.visibleSeconds = visibleSeconds
+        // Only once the stems are loaded: before that, mutedStems is empty, not "nothing muted".
+        if !stems.isEmpty { settings.mutedStems = mutedStems.isEmpty ? nil : mutedStems.sorted() }
         guard settings != songSettings || !FileManager.default.fileExists(
             atPath: SongLibrary.folder.appendingPathComponent(id + ".json").path) else { return }
         songSettings = settings

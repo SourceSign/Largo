@@ -24,6 +24,8 @@ struct SongSettings: Codable, Equatable {
     var downbeatOffset: Int?
     var position: Double = 0
     var visibleSeconds: Double = 12
+    /// Instruments the user muted (see AudioPlayer.mutedStems).
+    var mutedStems: [String]?
 }
 
 /// Songs Largo has opened, with their settings, in the app's own storage:
@@ -32,6 +34,7 @@ struct SongSettings: Codable, Equatable {
 ///     Application Support/Songs/<id>.mp3        iPhone/iPad only: copy of the audio
 ///     Caches/Songs/<id>.waveform                cached waveform peaks (raw Float32)
 ///     Caches/Songs/<id>.analysis-v1.json        cached chords, key and beats
+///     Caches/Songs/<id>.stems-v1/<stem>.m4a     instruments separated by StemSeparator
 ///
 /// The caches can be recomputed, so they live in Caches: the system may clear it when space
 /// runs low, and it isn't backed up. Missing cache files are simply computed again.
@@ -46,7 +49,7 @@ enum SongLibrary {
         return url
     }()
 
-    static let cacheFolder: URL = {
+    nonisolated static let cacheFolder: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let url = base.appendingPathComponent("Songs", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -146,6 +149,33 @@ enum SongLibrary {
         try? data.write(to: analysisURL(id), options: .atomic)
     }
 
+    // MARK: Stems cache
+
+    /// Bump when the separation model or its output changes, so old stems are separated again.
+    nonisolated static let stemsVersion = 1
+    /// Stems are big (about 30 MB per song), so they're kept only for the recently opened songs.
+    static let maxSongsWithStems = maxRecentSongs
+
+    nonisolated static func stemsFolder(for id: String) -> URL {
+        cacheFolder.appendingPathComponent("\(id).stems-v\(stemsVersion)", isDirectory: true)
+    }
+
+    /// The song's separated instruments, or nil if it hasn't been separated (completely) yet.
+    static func cachedStems(for id: String) -> [(name: String, url: URL)]? {
+        let files = (try? FileManager.default.contentsOfDirectory(at: stemsFolder(for: id), includingPropertiesForKeys: nil))?
+            .filter { $0.pathExtension == StemSeparator.fileExtension } ?? []
+        guard !files.isEmpty else { return nil }
+        return files.map { ($0.deletingPathExtension().lastPathComponent, $0) }
+    }
+
+    /// Moves a finished separation into place. Separations write to a folder of their own first, so
+    /// one that was interrupted is never mistaken for a finished one.
+    nonisolated static func finishStems(from partialFolder: URL, for id: String) throws {
+        let fm = FileManager.default
+        try? fm.removeItem(at: stemsFolder(for: id))
+        try fm.moveItem(at: partialFolder, to: stemsFolder(for: id))
+    }
+
     private static func waveformURL(_ id: String) -> URL {
         cacheFolder.appendingPathComponent("\(id).waveform")
     }
@@ -154,16 +184,20 @@ enum SongLibrary {
         cacheFolder.appendingPathComponent("\(id).analysis-v\(analysisVersion).json")
     }
 
-    /// Run at launch: deletes analysis results from older detection versions, and moves cache
+    /// Run at launch: deletes analysis results from older detection versions, stems of songs that
+    /// aren't among the recent ones (or from an older model, or never finished), and moves cache
     /// files from where earlier builds kept them (next to the settings) into the Caches folder.
     static func cleanUpCaches() {
         let fm = FileManager.default
         let current = ".analysis-v\(analysisVersion).json"
+        let keepStems = Set(recentSongIDs.prefix(maxSongsWithStems).map { "\($0).stems-v\(stemsVersion)" })
         for oldFolder in [folder, cacheFolder] {
             for name in (try? fm.contentsOfDirectory(atPath: oldFolder.path)) ?? [] {
                 let file = oldFolder.appendingPathComponent(name)
                 let isAnalysis = name.contains(".analysis-v")
-                if isAnalysis && !name.hasSuffix(current) {
+                if name.contains(".stems-") {
+                    if !keepStems.contains(name) { try? fm.removeItem(at: file) }
+                } else if isAnalysis && !name.hasSuffix(current) {
                     try? fm.removeItem(at: file) // outdated detection version
                 } else if oldFolder == folder && (isAnalysis || name.hasSuffix(".waveform")) {
                     let destination = cacheFolder.appendingPathComponent(name)

@@ -12,15 +12,10 @@ struct CompactPlayerView: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                if !player.stems.isEmpty {
+                if player.hasStems {
                     StemsButton(player: player, arrowEdge: .top)
+                        .padding(.trailing, 4)
                 }
-                #if DEBUG
-                Button { player.runStemSeparationTest() } label: {
-                    Label("Separate Stems (Test)", systemImage: "wand.and.stars").labelStyle(.iconOnly)
-                }
-                .padding(.trailing, 12)
-                #endif
                 Button { player.isImporterPresented = true } label: {
                     Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
                 }

@@ -84,7 +84,7 @@ struct CommandBar: View {
 
     private var trailingControls: some View {
         HStack(spacing: 12) {
-            if !player.stems.isEmpty {
+            if player.hasStems {
                 StemsButton(player: player)
             }
             moreMenu
@@ -120,10 +120,6 @@ struct CommandBar: View {
             Divider()
             Button("Open…") { player.isImporterPresented = true }
             Button("Open Demo Song") { player.openDemoSong() }
-            #if DEBUG
-            Divider()
-            Button("Separate Stems (Test)") { player.runStemSeparationTest() }
-            #endif
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title3)

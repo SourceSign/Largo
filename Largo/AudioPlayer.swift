@@ -110,6 +110,10 @@ final class AudioPlayer: ObservableObject {
     /// File we hold security-scoped access to (files from the picker or the Files app).
     private var accessedURL: URL?
     private var resumeAfterInterruption = false
+    /// iOS: whether the audio session is active. Activating it can take a moment, so it happens
+    /// only when needed, not on every play (iOS warns about that on the main thread).
+    private var isSessionActive = false
+    private var isActivatingSession = false
 
     // Song library (see SongLibrary): the current song's id and settings, saved automatically.
     private var songID: String?
@@ -124,6 +128,10 @@ final class AudioPlayer: ObservableObject {
         engine.connect(trackMixer, to: timePitch, format: nil)
         engine.connect(timePitch, to: engine.mainMixerNode, format: nil)
         timePitch.overlap = 8 // higher quality time stretching
+        #if os(iOS)
+        // .playback: plays with the ring/silent switch on silent, and in the background. Set once.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        #endif
         observeAudioSystem()
         // Save a moment after changes (throttled, since the playhead changes many times a second).
         autosave = objectWillChange
@@ -171,6 +179,7 @@ final class AudioPlayer: ObservableObject {
     private func handleInterruption(type: AVAudioSession.InterruptionType?, shouldResume: Bool) {
         switch type {
         case .began:
+            isSessionActive = false // iOS deactivated it; play() activates it again
             resumeAfterInterruption = isPlaying
             if isPlaying { pause() }
         case .ended:
@@ -182,14 +191,27 @@ final class AudioPlayer: ObservableObject {
     }
     #endif
 
-    private func activateAudioSession() throws {
-        #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        // .playback: plays with the ring/silent switch on silent, and in the background.
-        try session.setCategory(.playback, mode: .default)
-        try session.setActive(true)
-        #endif
+    #if os(iOS)
+    /// Activates the audio session without blocking the main thread; returns the error, if any.
+    nonisolated private static func activateAudioSession() async -> Error? {
+        if #available(iOS 27, *) {
+            do {
+                _ = try await AVAudioSession.sharedInstance().activate(options: [])
+                return nil
+            } catch {
+                return error
+            }
+        }
+        return await Task.detached {
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                return nil
+            } catch {
+                return error
+            }
+        }.value
     }
+    #endif
 
     // MARK: Loading
 
@@ -516,8 +538,26 @@ final class AudioPlayer: ObservableObject {
 
     func play() {
         guard file != nil else { return }
+        #if os(iOS)
+        // The audio session has to be active first. Activating it can take a moment, so it happens
+        // off the main thread (iOS warns otherwise), once, and playback starts when it's done.
+        if !isSessionActive {
+            guard !isActivatingSession else { return }
+            isActivatingSession = true
+            Task {
+                let error = await Self.activateAudioSession()
+                isActivatingSession = false
+                if let error {
+                    errorMessage = "Audio playback failed to start: \(error.localizedDescription)"
+                } else {
+                    isSessionActive = true
+                    play()
+                }
+            }
+            return
+        }
+        #endif
         do {
-            try activateAudioSession()
             if !engine.isRunning { try engine.start() }
         } catch {
             errorMessage = "Audio engine failed to start: \(error.localizedDescription)"

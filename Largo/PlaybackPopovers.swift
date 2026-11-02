@@ -177,6 +177,8 @@ struct TickRuler: View {
     let range: ClosedRange<Double>
     let step: Double
     let tickInterval: Double
+    /// 52 in the speed and pitch popovers; lower for the instrument channels, which stack up.
+    var height: CGFloat = 52
     @State private var dragStartValue: Double?
 
     var body: some View {
@@ -188,12 +190,14 @@ struct TickRuler: View {
                 while t <= range.upperBound + 0.0001 {
                     let x = xPosition(t, width: size.width)
                     let filled = t <= value + 0.0001
-                    ctx.fill(Path(roundedRect: CGRect(x: x - 1.5, y: mid - 17, width: 3, height: 34), cornerRadius: 1.5),
+                    let tick = height * 0.65
+                    ctx.fill(Path(roundedRect: CGRect(x: x - 1.5, y: mid - tick / 2, width: 3, height: tick), cornerRadius: 1.5),
                              with: .color(.primary.opacity(filled ? 0.45 : 0.15)))
                     t += tickInterval
                 }
                 let x = xPosition(value, width: size.width)
-                ctx.fill(Path(roundedRect: CGRect(x: x - 2, y: mid - 24, width: 4, height: 48), cornerRadius: 2),
+                let marker = height * 0.92
+                ctx.fill(Path(roundedRect: CGRect(x: x - 2, y: mid - marker / 2, width: 4, height: marker), cornerRadius: 2),
                          with: .color(.primary))
             }
             .contentShape(Rectangle())
@@ -207,7 +211,7 @@ struct TickRuler: View {
                     .onEnded { _ in dragStartValue = nil }
             )
         }
-        .frame(height: 52)
+        .frame(height: height)
         .sensoryFeedback(.selection, trigger: value)
         .accessibilityElement()
         .accessibilityValue(value.formatted(.number.precision(.fractionLength(0...2))))
@@ -343,7 +347,7 @@ struct StemsButton: View {
                 } else {
                     Image(systemName: "square.3.layers.3d")
                         .font(.title3)
-                        .foregroundStyle(player.mutedStems.isEmpty ? Color.transport : Color.brand)
+                        .foregroundStyle(player.isMixed ? Color.brand : Color.transport)
                 }
             }
             .frame(minWidth: 44, minHeight: 44)
@@ -378,30 +382,52 @@ struct StemsPopover: View {
                     .tint(Color.brand)
             }
             ForEach(orderedStems, id: \.self) { stem in
-                let muted = player.mutedStems.contains(stem)
-                Button { player.toggleMute(stem) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .frame(width: 24)
-                            .foregroundStyle(muted ? Color.secondary : Color.brand)
-                        Text(Self.displayName(stem))
-                            .foregroundStyle(muted ? .secondary : .primary)
-                        Spacer()
-                    }
-                    .frame(minHeight: 36)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(muted ? "Muted" : "On")
+                channel(stem)
             }
-            if !player.mutedStems.isEmpty {
-                Button("Unmute All") { player.mutedStems = [] }
+            if player.isMixed {
+                Button("Reset Mixer") { player.resetMixer() }
                     .foregroundStyle(Color.brand)
                     .padding(.top, 6)
             }
+            // The separation model's license (MIT) has to be shown in the app.
+            AcknowledgementsButton()
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 10)
         }
         .padding(16)
-        .frame(width: 220)
+        .frame(width: 300)
+    }
+
+    /// One mixer channel: mute button, name and level, and a tick ruler for the level.
+    private func channel(_ stem: String) -> some View {
+        let muted = player.mutedStems.contains(stem)
+        let level = Double(player.volume(of: stem))
+        return HStack(spacing: 10) {
+            Button { player.toggleMute(stem) } label: {
+                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .foregroundStyle(muted ? Color.secondary : Color.brand)
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(muted ? "Unmute \(Self.displayName(stem))" : "Mute \(Self.displayName(stem))")
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(Self.displayName(stem))
+                    Spacer()
+                    Text(muted ? "Muted" : "\(Int((level * 100).rounded())) %")
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                TickRuler(value: Binding(get: { level }, set: { player.setVolume(Float($0), of: stem) }),
+                          range: 0...1, step: 0.05, tickInterval: 0.05, height: 26)
+                    .accessibilityLabel("\(Self.displayName(stem)) level")
+            }
+            .opacity(muted ? 0.4 : 1)
+        }
     }
 
     /// The parts musicians play first, "Other" last.

@@ -24,8 +24,9 @@ struct SongSettings: Codable, Equatable {
     var downbeatOffset: Int?
     var position: Double = 0
     var visibleSeconds: Double = 12
-    /// Instruments the user muted (see AudioPlayer.mutedStems).
+    /// Instruments the user muted, and the levels of the others (see AudioPlayer.mutedStems).
     var mutedStems: [String]?
+    var stemVolumes: [String: Float]?
 }
 
 /// Songs Largo has opened, with their settings, in the app's own storage:

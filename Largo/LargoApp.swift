@@ -16,6 +16,11 @@ struct LargoApp: App {
                 .onAppear(perform: openInitialSong)
         }
         .commands { commands }
+
+        Window("Acknowledgements", id: "acknowledgements") {
+            AcknowledgementsView()
+        }
+        .windowResizability(.contentSize)
         #else
         WindowGroup {
             ContentView(player: player)
@@ -48,6 +53,11 @@ struct LargoApp: App {
 
     @CommandsBuilder
     private var commands: some Commands {
+        #if os(macOS)
+        CommandGroup(after: .appInfo) {
+            AcknowledgementsButton(title: "Acknowledgements…")
+        }
+        #endif
         CommandGroup(replacing: .newItem) {
             Button("Open…") { player.isImporterPresented = true }
                 .keyboardShortcut("o")

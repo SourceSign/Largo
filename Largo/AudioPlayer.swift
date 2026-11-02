@@ -64,6 +64,8 @@ final class AudioPlayer: ObservableObject {
     /// Instruments the song is separated into (empty while it plays as one track), and which are muted.
     @Published private(set) var stems: [String] = []
     @Published var mutedStems: Set<String> = [] { didSet { applyStemVolumes() } }
+    /// Level of each instrument, 0...1 (missing: 1). Muting keeps the level, like on a mixing desk.
+    @Published var stemVolumes: [String: Float] = [:] { didSet { applyStemVolumes() } }
     /// The instruments button shows up once there are stems, or while they're being separated.
     var hasStems: Bool { !stems.isEmpty || stemProgress != nil }
 
@@ -205,7 +207,7 @@ final class AudioPlayer: ObservableObject {
             let f = try AVAudioFile(forReading: url)
             setTracks([f])
             stems = []
-            mutedStems = []
+            resetMixer()
             fileURL = url
             duration = Double(f.length) / sampleRate
             currentTime = 0
@@ -286,7 +288,7 @@ final class AudioPlayer: ObservableObject {
         cancelStemSeparation()
         if let cached = SongLibrary.cachedStems(for: id) {
             loadStems(cached)
-            mutedStems = Set(songSettings?.mutedStems ?? []).intersection(stems)
+            restoreMixer()
             return
         }
         let taskID = UUID()
@@ -315,7 +317,7 @@ final class AudioPlayer: ObservableObject {
                 self.stemProgress = nil
                 if finished, self.songID == id, let stems = SongLibrary.cachedStems(for: id) {
                     self.loadStems(stems)
-                    self.mutedStems = Set(self.songSettings?.mutedStems ?? []).intersection(self.stems)
+                    self.restoreMixer()
                 }
             }
         }
@@ -427,7 +429,11 @@ final class AudioPlayer: ObservableObject {
         settings.position = isPlaying ? currentPosition() : currentTime
         settings.visibleSeconds = visibleSeconds
         // Only once the stems are loaded: before that, mutedStems is empty, not "nothing muted".
-        if !stems.isEmpty { settings.mutedStems = mutedStems.isEmpty ? nil : mutedStems.sorted() }
+        if !stems.isEmpty {
+            settings.mutedStems = mutedStems.isEmpty ? nil : mutedStems.sorted()
+            let levels = stemVolumes.filter { $0.value != 1 }
+            settings.stemVolumes = levels.isEmpty ? nil : levels
+        }
         guard settings != songSettings || !FileManager.default.fileExists(
             atPath: SongLibrary.folder.appendingPathComponent(id + ".json").path) else { return }
         songSettings = settings
@@ -708,6 +714,7 @@ final class AudioPlayer: ObservableObject {
             setTracks(stemFiles)
             stems = tracks.map(\.name)
             mutedStems = []
+            stemVolumes = [:]
             currentTime = position
             if wasPlaying { play() }
         } catch {
@@ -723,9 +730,29 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
+    func volume(of stem: String) -> Float { stemVolumes[stem] ?? 1 }
+
+    func setVolume(_ volume: Float, of stem: String) {
+        stemVolumes[stem] = min(max(volume, 0), 1)
+    }
+
+    /// Whether the mix differs from the original song (something muted or turned down/up).
+    var isMixed: Bool { !mutedStems.isEmpty || stemVolumes.values.contains { $0 != 1 } }
+
+    func resetMixer() {
+        mutedStems = []
+        stemVolumes = [:]
+    }
+
+    /// The song's saved mix, applied once its stems are loaded.
+    private func restoreMixer() {
+        mutedStems = Set(songSettings?.mutedStems ?? []).intersection(stems)
+        stemVolumes = (songSettings?.stemVolumes ?? [:]).filter { stems.contains($0.key) }
+    }
+
     private func applyStemVolumes() {
         for (name, player) in zip(stems, players) {
-            player.volume = mutedStems.contains(name) ? 0 : 1
+            player.volume = mutedStems.contains(name) ? 0 : volume(of: name)
         }
     }
 

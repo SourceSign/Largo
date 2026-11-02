@@ -14,10 +14,10 @@ part until you've got it. Everything runs on the device; Largo collects no data.
   lines, bar numbers and a chord lane underneath. Tap to jump, tap a chord to jump to it, pinch or
   ⌘+/⌘− to zoom. On iPhone and iPad, drag to scroll through the song.
 - **Loops**, like regions in Capo. Edges snap to the beats.
-  - iPhone/iPad: press and hold, then drag to draw a loop (held inside a loop: move it);
-    double-tap for a loop of that bar; drag the handles on the active loop's edges to resize it;
-    long-press a loop for *Turn Loop Off*, *Use This Loop* and *Delete Loop*; tap its label to
-    name it ("Chorus", "Solo").
+  - iPhone/iPad: press and hold, then drag to draw a loop (its start appears when the hold is
+    recognized); double-tap for a loop of that bar; drag the handles on the active loop's edges to
+    resize it; drag its label to move it. Tap the label or long-press the loop for *Turn Loop Off*,
+    *Use This Loop*, *Rename…* (e.g. "Chorus", "Solo") and *Delete Loop*.
   - Mac: drag to draw a loop, drag its edges to resize it, inside it to move it; right-click for
     the menu (including *Rename…*).
   - A song can have several loops; one is active, and tapping another makes it the active one.

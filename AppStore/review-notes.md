@@ -20,7 +20,7 @@ Main features:
 - Speed: tap "1×" and choose a speed (e.g. 0.7). Swipe left in that popover (iPhone/iPad) for a fine-grained speed ruler. The pitch stays the same.
 - Key: tap the key button (e.g. "G") and use − / + to transpose in semitones; swipe left (iPhone/iPad) for fine tuning in cents. The chord names change with the key.
 - Waveform: on iPhone/iPad, drag horizontally to scroll through the song; tap to jump.
-- Loop (iPhone/iPad): press and hold on the waveform, then drag to create a loop, or double-tap for a loop of one bar. Drag the handles on its edges to resize it; long-press it for "Turn Loop Off" and "Delete Loop"; tap its label to give it a name. On Mac: drag across the waveform to create a loop, right-click it for the menu. Several loops can be created; tap one to make it the active one.
+- Loop (iPhone/iPad): press and hold on the waveform, then drag to create a loop, or double-tap for a loop of one bar. Drag the handles on its edges to resize it, drag its label to move it, and tap the label (or long-press the loop) for "Turn Loop Off", "Rename…" and "Delete Loop". On Mac: drag across the waveform to create a loop, right-click it for the menu. Several loops can be created; tap one to make it the active one.
 - Chords and bars: shown below and on the waveform while the song plays.
 - Own songs: tap the folder button (iPhone/iPad) or press ⌘O (Mac) and choose any audio file (MP3, M4A, WAV, AIFF, FLAC, CAF) from Files, iCloud Drive or Finder.
 

@@ -44,17 +44,7 @@ struct CompactPlayerView: View {
 
             Spacer(minLength: 16)
 
-            // Where Podcasts has its progress bar.
-            OverviewView(player: player)
-            HStack {
-                Text(clock(player.currentTime))
-                Spacer()
-                Text("-" + clock(max(0, player.duration - player.currentTime)))
-            }
-            .font(.caption.weight(.medium))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .padding(.top, 6)
+            PositionSlider(player: player)
 
             Spacer(minLength: 16)
 
@@ -106,6 +96,77 @@ struct CompactPlayerView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.transport)
+    }
+}
+
+/// Position in the song, like the progress slider in Music and Podcasts: thin, thicker while dragged,
+/// and it moves by how far you drag. The song jumps when you let go (while dragging only the times
+/// follow), so playback doesn't stutter. The loop is marked on the track.
+struct PositionSlider: View {
+    @ObservedObject var player: AudioPlayer
+    @State private var dragStartTime: Double?
+    @State private var dragTime: Double?
+    private var isDragging: Bool { dragTime != nil }
+
+    var body: some View {
+        let time = dragTime ?? player.currentTime
+        let duration = max(player.duration, 0.001)
+        VStack(spacing: 2) {
+            GeometryReader { geo in
+                let width = geo.size.width
+                let height: CGFloat = isDragging ? 12 : 7
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.primary.opacity(isDragging ? 0.2 : 0.14))
+                    Rectangle()
+                        .fill(Color.primary.opacity(isDragging ? 0.85 : 0.6))
+                        .frame(width: CGFloat(time / duration) * width)
+                    if let a = player.loopStart, let b = player.loopEnd {
+                        Rectangle()
+                            .fill(Color.brand.opacity(player.loopEnabled ? 0.6 : 0.3))
+                            .frame(width: max(2, CGFloat((b - a) / duration) * width))
+                            .offset(x: CGFloat(a / duration) * width)
+                    }
+                }
+                .frame(height: height)
+                .clipShape(Capsule())
+                .frame(maxHeight: .infinity) // vertically centered in a taller touch area
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { g in
+                            if dragStartTime == nil { dragStartTime = player.currentTime }
+                            let t = dragStartTime! + Double(g.translation.width / max(width, 1)) * duration
+                            dragTime = min(max(t, 0), player.duration)
+                        }
+                        .onEnded { _ in
+                            // A tap without dragging leaves the position alone.
+                            if let t = dragTime, t != dragStartTime { player.seek(to: t) }
+                            dragStartTime = nil
+                            dragTime = nil
+                        }
+                )
+            }
+            .frame(height: 28)
+            HStack {
+                Text(clock(time))
+                Spacer()
+                Text("-" + clock(max(0, player.duration - time)))
+            }
+            .font(.caption.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(isDragging ? .primary : .secondary)
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isDragging)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Position")
+        .accessibilityValue(clock(player.currentTime))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: player.skip(by: 5)
+            case .decrement: player.skip(by: -5)
+            @unknown default: break
+            }
+        }
     }
 }
 

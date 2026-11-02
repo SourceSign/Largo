@@ -66,6 +66,8 @@ final class AudioPlayer: ObservableObject {
     @Published var mutedStems: Set<String> = [] { didSet { applyStemVolumes() } }
     /// Level of each instrument, 0...1 (missing: 1). Muting keeps the level, like on a mixing desk.
     @Published var stemVolumes: [String: Float] = [:] { didSet { applyStemVolumes() } }
+    /// The instrument played on its own (at most one; all others are silent). Not saved.
+    @Published var soloedStems: Set<String> = [] { didSet { applyStemVolumes() } }
     /// The instruments button shows up once there are stems, or while they're being separated.
     var hasStems: Bool { !stems.isEmpty || stemProgress != nil }
 
@@ -713,8 +715,7 @@ final class AudioPlayer: ObservableObject {
             stopInternal()
             setTracks(stemFiles)
             stems = tracks.map(\.name)
-            mutedStems = []
-            stemVolumes = [:]
+            resetMixer()
             currentTime = position
             if wasPlaying { play() }
         } catch {
@@ -736,11 +737,24 @@ final class AudioPlayer: ObservableObject {
         stemVolumes[stem] = min(max(volume, 0), 1)
     }
 
-    /// Whether the mix differs from the original song (something muted or turned down/up).
-    var isMixed: Bool { !mutedStems.isEmpty || stemVolumes.values.contains { $0 != 1 } }
+    /// Solo is exclusive: soloing an instrument ends the solo of the previous one.
+    func toggleSolo(_ stem: String) {
+        soloedStems = soloedStems.contains(stem) ? [] : [stem]
+    }
+
+    /// Whether the instrument can be heard: not muted, and soloed if anything is.
+    func isAudible(_ stem: String) -> Bool {
+        !mutedStems.contains(stem) && (soloedStems.isEmpty || soloedStems.contains(stem)) && volume(of: stem) > 0
+    }
+
+    /// Whether the mix differs from the original song (something muted, soloed or turned down/up).
+    var isMixed: Bool {
+        !mutedStems.isEmpty || !soloedStems.isEmpty || stemVolumes.values.contains { $0 != 1 }
+    }
 
     func resetMixer() {
         mutedStems = []
+        soloedStems = []
         stemVolumes = [:]
     }
 
@@ -752,7 +766,7 @@ final class AudioPlayer: ObservableObject {
 
     private func applyStemVolumes() {
         for (name, player) in zip(stems, players) {
-            player.volume = mutedStems.contains(name) ? 0 : volume(of: name)
+            player.volume = isAudible(name) ? volume(of: name) : 0
         }
     }
 

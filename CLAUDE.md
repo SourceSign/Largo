@@ -21,7 +21,7 @@ Version 1.0 is in App Store review / TestFlight.
   - `StemSeparator.swift` – splits a song into instruments with the Demucs model (Core ML) on the
     device; STFT/inverse STFT in vDSP, stems written as AAC.
   - `ChordLaneView.swift`, `PlaybackPopovers.swift` (1× and key buttons + popovers, `TickRuler`,
-    `CoverArt`, `StemsButton` with the instruments popover), `MusicSlider.swift`, `SongLibrary.swift`, `ContentView.swift` (picks the layout),
+    `CoverArt`), `MixerView.swift` (mixer button and mixing desk: faders, live meters, mute/solo), `MusicSlider.swift`, `SongLibrary.swift`, `ContentView.swift` (picks the layout),
     `LargoApp.swift` (scenes, menu commands/shortcuts), `Previews.swift` (sample data, DEBUG only).
 - `LargoCore/` – local Swift package (no UI): `WaveformAnalyzer`, `ChordAnalyzer`,
   `BeatAnalyzer`, `SongAnalyzer`, model types (`Chord`, `ChordAnalysis`, `BeatGrid`, … – Codable).

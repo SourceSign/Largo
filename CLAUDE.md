@@ -72,10 +72,14 @@ cd LargoCore && swift test
 
 - **Audio graph:** `AVAudioUnitTimePitch` can't convert formats, so on load both of its
   connections are re-made with the file's processing format; the mixer converts to the device.
-- **Loops:** drag on the waveform creates a loop, edges resize, inside moves; long-press/right-click
-  opens Turn Loop Off / Use This Loop / Delete Loop. `loopStart`/`loopEnd`/`loopEnabled` are the
-  *active* loop (playback, shortcuts); `otherLoops` holds the rest, and touching one swaps it in
-  (`activateLoop`) once the touch drags or ends, so a long press can still open its menu.
+- **Loops / waveform gestures** (`WaveformView.swift`): iOS (`touchGesture`) – drag scrolls
+  (`beginScrub`/`scrub`/`endScrub`, also used by ⏪/⏩), hold 0.4 s then drag draws or moves a loop,
+  double-tap makes a loop of the bar, the active loop's edge handles resize, holding inside a loop
+  and letting go opens its menu, tapping a label renames the loop (handled by the gesture itself:
+  a Button there doesn't get the tap). Mac (`mouseGesture`) – drag draws, edges resize, inside
+  moves, right-click menu with Rename…. Names: `loopName` (active) and `LoopRegion.name`.
+  Edges snap to beats (`snapped`). `loopStart`/`loopEnd`/`loopEnabled` are the *active* loop
+  (playback, shortcuts); `otherLoops` holds the rest (`activateLoop` swaps one in).
   The player's loop only updates when a drag ends: `setLoop` reschedules audio.
 - **Song library** (`SongLibrary.swift`): a song's ID is a SHA-256 fingerprint of
   title + artist + duration (rounded to the second) – deliberately simple (KISS); unknown songs

@@ -19,6 +19,7 @@ struct SongSettings: Codable, Equatable {
     var loopStart: Double?
     var loopEnd: Double?
     var loopEnabled = false
+    var loopName: String?
     /// Further loops besides the one above, which is the active one.
     var otherLoops: [LoopRegion]?
     /// Time signature and bar-line position (as detected, or as corrected by the user).
@@ -36,6 +37,8 @@ struct LoopRegion: Codable, Equatable, Identifiable {
     var id = UUID()
     var start: Double
     var end: Double
+    /// Set by the user ("Chorus"); nil shows "Loop 1", "Loop 2"…
+    var name: String?
 }
 
 /// Songs Largo has opened, with their settings, in the app's own storage:

@@ -18,9 +18,13 @@ struct TimelineMapping {
 }
 
 /// Scrolling waveform and chord lane. The playhead stays centered and the song moves past it.
-/// Click to seek, pinch to zoom. Loops work like Capo's regions: drag on the waveform to
-/// create one, drag an edge to resize it, drag inside it to move it. A song can have several
-/// loops; only one is active, and touching another one makes it the active one.
+/// Tap to jump, pinch to zoom. A song can have several loops; only one is active, and touching
+/// another one makes it the active one. Loop edges snap to the beats.
+///
+/// iPhone/iPad: dragging scrolls the song. Press and hold, then drag to draw a loop (or to move
+/// one, when held inside it); double-tap for a loop of the bar; drag the active loop's handles to
+/// resize it; tap a loop's label for its menu.
+/// Mac: dragging draws a loop (edges resize, inside moves), right-click for the menu.
 struct ScrollingTimelineView: View {
     @ObservedObject var player: AudioPlayer
     @Environment(\.onArtwork) private var onArtwork
@@ -41,6 +45,28 @@ struct ScrollingTimelineView: View {
     /// Another loop that was touched: it becomes the active one once the touch drags or ends, not
     /// right away, so a long press on it can still open its menu.
     @State private var touchedLoop: LoopRegion?
+    /// A loop picked for renaming or for its menu.
+    private enum LoopTarget {
+        case active, other(LoopRegion)
+        /// The loop to pass to the player (nil: the active one).
+        var region: LoopRegion? { if case .other(let loop) = self { loop } else { nil } }
+    }
+    @State private var renaming: LoopTarget?
+    @State private var newName = ""
+    #if os(iOS)
+    /// The current touch scrolls the song (it moved before it was held long enough).
+    @State private var isScrolling = false
+    @State private var scrollStartTime = 0.0
+    /// The current touch was held long enough to draw or move a loop.
+    @State private var isHeld = false
+    @State private var holdTask: Task<Void, Never>?
+    @State private var holdCount = 0 // for the haptic tap when a hold starts
+    /// The previous tap, for double taps. Its song time, since the first tap already recenters the song.
+    @State private var lastTap: (date: Date, x: CGFloat, time: Double)?
+    /// The loop the current hold started in: its menu opens if the finger is lifted without dragging.
+    @State private var heldLoop: LoopTarget?
+    @State private var menuLoop: LoopTarget?
+    #endif
 
     /// How close (in points) to a loop edge counts as grabbing it.
     #if os(macOS)
@@ -70,6 +96,26 @@ struct ScrollingTimelineView: View {
                 player.visibleSeconds = min(max(v, AudioPlayer.zoomRange.lowerBound), AudioPlayer.zoomRange.upperBound)
             }
             .onEnded { _ in pinchBase = nil })
+        .alert("Rename Loop", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name, e.g. Chorus", text: $newName)
+            Button("Save") {
+                if let target = renaming { player.renameLoop(target.region, to: newName) }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: {
+            Text("Leave it empty for a number.")
+        }
+        #if os(iOS)
+        .confirmationDialog(menuLoop.map(title(of:)) ?? "", isPresented: Binding(
+            get: { menuLoop != nil }, set: { if !$0 { menuLoop = nil } }), titleVisibility: .visible) {
+            switch menuLoop {
+            case .active: loopMenu
+            case .other(let loop): otherLoopMenu(loop)
+            case nil: EmptyView()
+            }
+        }
+        #endif
     }
 
     private func waveform(map: TimelineMapping, now: Double) -> some View {
@@ -90,69 +136,44 @@ struct ScrollingTimelineView: View {
                 let px = map.x(now)
                 ctx.fill(Path(CGRect(x: px - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(.primary))
             }
+            #if os(macOS)
             if draftLoop == nil {
-                // Long press (right-click on the Mac) on a loop for its menu.
+                // Right-click on a loop for its menu.
                 ForEach(player.otherLoops) { loop in
                     menuArea(loop.start, loop.end, map: map)
                         .contextMenu { otherLoopMenu(loop) } preview: { loopPreview(start: loop.start, end: loop.end) }
-                        .accessibilityLabel(loopName(start: loop.start))
+                        .accessibilityLabel(title(of: .other(loop)))
                         .accessibilityActions { otherLoopMenu(loop) }
                 }
                 if let a = player.loopStart, let b = player.loopEnd {
                     menuArea(a, b, map: map)
                         .contextMenu { loopMenu } preview: { loopPreview(start: a, end: b) }
-                        .accessibilityLabel(loopName(start: a))
+                        .accessibilityLabel(title(of: .active))
                         .accessibilityActions { loopMenu }
                 }
             }
+            #endif
             ForEach(inactiveLoops) { loop in
                 if map.x(loop.end) - map.x(loop.start) >= 64 { // only when the label fits
-                    loopLabel(loopName(start: loop.start), strong: false, filled: false)
-                        .position(x: (map.x(loop.start) + map.x(loop.end)) / 2, y: 18)
+                    let target: LoopTarget = player.otherLoops.contains(loop) ? .other(loop) : .active
+                    renameButton(loopLabel(title(of: target), strong: false, filled: false), target: target)
+                    .position(x: (map.x(loop.start) + map.x(loop.end)) / 2, y: 18)
                 }
             }
             if let (a, b) = displayedLoop, map.x(b) - map.x(a) >= 54 {
-                loopLabel(draftLoop == nil ? loopName(start: a) : "Loop", strong: loopIsActive, filled: true)
+                renameButton(loopLabel(draftLoop == nil ? title(of: .active) : "Loop", strong: loopIsActive,
+                                       filled: true), target: .active)
                     .position(x: (map.x(a) + map.x(b)) / 2, y: 18)
             }
         }
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    // A new touch. (A long press that opens the loop menu cancels the gesture
-                    // without onEnded, so don't rely on the previous one having been cleaned up.)
-                    if drag == nil || dragStartX != g.startLocation.x {
-                        touchedLoop = nil
-                        drag = beginDrag(at: g.startLocation.x, map: map)
-                        dragStartX = g.startLocation.x
-                        draftLoop = nil
-                        dragMoved = false
-                    }
-                    guard dragMoved || abs(g.translation.width) > 3 else { return }
-                    dragMoved = true
-                    activateTouchedLoop()
-                    updateDraft(to: clamp(map.time(g.location.x)))
-                }
-                .onEnded { g in
-                    if dragMoved, let loop = draftLoop {
-                        if case .newLoop = drag {
-                            player.addLoop(start: loop.start, end: loop.end) // the previous loop stays
-                            player.seek(to: loop.start)
-                        } else {
-                            player.setLoop(start: loop.start, end: loop.end)
-                        }
-                    } else {
-                        activateTouchedLoop()
-                        player.seek(to: clamp(map.time(g.location.x))) // plain click
-                    }
-                    touchedLoop = nil
-                    drag = nil
-                    dragStartX = nil
-                    draftLoop = nil
-                    dragMoved = false
-                }
-        )
+        #if os(iOS)
+        .gesture(touchGesture(map: map))
+        .sensoryFeedback(.impact(weight: .medium), trigger: holdCount)
+        #else
+        .gesture(mouseGesture(map: map))
+        #endif
+        .sensoryFeedback(.selection, trigger: draftLoop.map { $0.start * 1000 + $0.end } ?? 0)
         #if os(macOS)
         .onContinuousHover { phase in
             // Show a resize cursor over loop edges.
@@ -172,6 +193,177 @@ struct ScrollingTimelineView: View {
             }
         }
     }
+
+    // MARK: Mouse (Mac)
+
+    /// Drag draws a loop, on an edge it resizes it, inside it moves it; a click jumps.
+    private func mouseGesture(map: TimelineMapping) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                // A new drag. (A gesture can be cancelled without onEnded, so don't rely on the
+                // previous one having been cleaned up.)
+                if drag == nil || dragStartX != g.startLocation.x {
+                    touchedLoop = nil
+                    drag = beginDrag(at: g.startLocation.x, map: map)
+                    dragStartX = g.startLocation.x
+                    draftLoop = nil
+                    dragMoved = false
+                }
+                guard dragMoved || abs(g.translation.width) > 3 else { return }
+                dragMoved = true
+                activateTouchedLoop()
+                updateDraft(to: clamp(map.time(g.location.x)))
+            }
+            .onEnded { g in
+                if dragMoved, let loop = draftLoop, loop.end - loop.start >= minimumLoopLength {
+                    if case .newLoop = drag {
+                        player.addLoop(start: loop.start, end: loop.end) // the previous loop stays
+                        player.seek(to: loop.start)
+                    } else {
+                        player.setLoop(start: loop.start, end: loop.end)
+                    }
+                } else {
+                    activateTouchedLoop()
+                    player.seek(to: clamp(map.time(g.location.x))) // plain click
+                }
+                touchedLoop = nil
+                drag = nil
+                dragStartX = nil
+                draftLoop = nil
+                dragMoved = false
+            }
+    }
+
+    #if os(iOS)
+    // MARK: Touch (iPhone, iPad)
+
+    /// Dragging scrolls the song. Held still for a moment first, the drag draws a loop (or moves
+    /// the loop it started in). On the active loop's edges it resizes right away. A double tap
+    /// makes a loop of the bar.
+    private func touchGesture(map: TimelineMapping) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                if dragStartX != g.startLocation.x { beginTouch(at: g.startLocation.x, map: map) }
+                let distance = abs(g.translation.width)
+                if drag != nil {
+                    // Resizing (right away) or drawing/moving after a hold.
+                    guard dragMoved || distance > 3 else { return }
+                    dragMoved = true
+                    activateTouchedLoop()
+                    updateDraft(to: map.time(g.location.x))
+                } else if !isHeld && (isScrolling || distance > 6) {
+                    if !isScrolling {
+                        holdTask?.cancel()
+                        isScrolling = true
+                        scrollStartTime = player.currentTime
+                        player.beginScrub()
+                    }
+                    // The song follows the finger: drag left to move forward.
+                    player.scrub(to: scrollStartTime - Double(g.translation.width / max(map.width, 1)) * map.visible)
+                }
+            }
+            .onEnded { g in
+                holdTask?.cancel()
+                if isScrolling {
+                    player.endScrub()
+                } else if dragMoved, let loop = draftLoop, loop.end - loop.start >= minimumLoopLength {
+                    if case .newLoop = drag {
+                        player.addLoop(start: loop.start, end: loop.end) // the previous loop stays
+                        player.seek(to: loop.start)
+                    } else {
+                        player.setLoop(start: loop.start, end: loop.end)
+                    }
+                } else if isHeld && !dragMoved, let loop = heldLoop {
+                    touchedLoop = nil // the menu is for that loop; don't make it the active one
+                    menuLoop = loop
+                } else if !isHeld && !dragMoved, let target = labelTarget(at: g.location, map: map) {
+                    startRenaming(target)
+                } else if !isHeld && !dragMoved {
+                    tap(at: g.location.x, map: map)
+                }
+                touchedLoop = nil
+                drag = nil
+                dragStartX = nil
+                draftLoop = nil
+                dragMoved = false
+                isScrolling = false
+                isHeld = false
+            }
+    }
+
+    private func beginTouch(at x: CGFloat, map: TimelineMapping) {
+        holdTask?.cancel()
+        dragStartX = x
+        draftLoop = nil
+        dragMoved = false
+        isScrolling = false
+        isHeld = false
+        touchedLoop = nil
+        heldLoop = nil
+        // The active loop's edges (with their handles) resize right away.
+        drag = nil
+        if let a = player.loopStart, let b = player.loopEnd {
+            switch loopEdge(a, b, near: x, map: map) {
+            case .start: drag = .resizeStart(fixedEnd: b)
+            case .end: drag = .resizeEnd(fixedStart: a)
+            case nil: break
+            }
+        }
+        guard drag == nil else { return }
+        holdTask = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, !isScrolling else { return }
+            isHeld = true
+            holdCount += 1
+            drag = holdDrag(at: x, map: map)
+        }
+    }
+
+    /// The loop whose label is at `point` (the top row of a loop wide enough to show one).
+    private func labelTarget(at point: CGPoint, map: TimelineMapping) -> LoopTarget? {
+        guard point.y < 32 else { return nil }
+        let t = map.time(point.x)
+        if let a = player.loopStart, let b = player.loopEnd, t > a, t < b, map.x(b) - map.x(a) >= 54 {
+            return .active
+        }
+        return player.otherLoops
+            .first { t > $0.start && t < $0.end && map.x($0.end) - map.x($0.start) >= 64 }
+            .map { .other($0) }
+    }
+
+    /// Held inside a loop: move it (another loop becomes the active one), or, if the finger is lifted
+    /// without dragging, open its menu. Elsewhere: a new loop.
+    private func holdDrag(at x: CGFloat, map: TimelineMapping) -> LoopDrag {
+        let t = clamp(map.time(x))
+        if let a = player.loopStart, let b = player.loopEnd, t > a, t < b {
+            heldLoop = .active
+            return .move(start: a, end: b, grabbedAt: t)
+        }
+        if let loop = player.otherLoops.first(where: { t > $0.start && t < $0.end }) {
+            touchedLoop = loop
+            heldLoop = .other(loop)
+            return .move(start: loop.start, end: loop.end, grabbedAt: t)
+        }
+        return .newLoop(anchor: snapped(t))
+    }
+
+    /// One tap jumps there (into another loop: makes it the active one); two make a loop of the bar.
+    private func tap(at x: CGFloat, map: TimelineMapping) {
+        let t = clamp(map.time(x))
+        if let last = lastTap, Date().timeIntervalSince(last.date) < 0.35, abs(last.x - x) < 30,
+           let (a, b) = bar(at: last.time) {
+            lastTap = nil
+            player.addLoop(start: a, end: b)
+            player.seek(to: a)
+            return
+        }
+        lastTap = (Date(), x, t)
+        if let loop = player.otherLoops.first(where: { t > $0.start && t < $0.end }) {
+            player.activateLoop(loop)
+        }
+        player.seek(to: t)
+    }
+    #endif
 
     private func clamp(_ t: Double) -> Double { min(max(0, t), player.duration) }
 
@@ -208,7 +400,7 @@ struct ScrollingTimelineView: View {
                 return drag
             }
         }
-        return .newLoop(anchor: t)
+        return .newLoop(anchor: snapped(t))
     }
 
     private func activateTouchedLoop() {
@@ -225,21 +417,40 @@ struct ScrollingTimelineView: View {
         }
     }
 
+    /// Edges snap to the nearest beat, so loops start and end in time.
     private func updateDraft(to t: Double) {
         switch drag {
         case .newLoop(let anchor):
-            draftLoop = (min(anchor, t), max(anchor, t))
+            let edge = snapped(t)
+            draftLoop = (min(anchor, edge), max(anchor, edge))
         case .resizeStart(let end):
-            draftLoop = (min(t, end - minimumLoopLength), end)
+            draftLoop = (min(snapped(t), end - minimumLoopLength), end)
         case .resizeEnd(let start):
-            draftLoop = (start, max(t, start + minimumLoopLength))
+            draftLoop = (start, max(snapped(t), start + minimumLoopLength))
         case .move(let start, let end, let grabbedAt):
             let length = end - start
-            let newStart = min(max(0, start + t - grabbedAt), player.duration - length)
+            let newStart = min(max(0, snapped(start + t - grabbedAt)), player.duration - length)
             draftLoop = (newStart, newStart + length)
         case nil:
             break
         }
+    }
+
+    /// The beat nearest to `t`; `t` itself while there's no beat grid yet.
+    private func snapped(_ t: Double) -> Double {
+        let t = clamp(t)
+        guard let grid = player.beatGrid, !grid.beats.isEmpty else { return t }
+        let i = grid.beatIndex(at: t) ?? 0
+        let next = min(i + 1, grid.beats.count - 1)
+        return clamp(abs(grid.beats[i] - t) <= abs(grid.beats[next] - t) ? grid.beats[i] : grid.beats[next])
+    }
+
+    /// Start and end of the bar around `t`, or nil without a beat grid.
+    private func bar(at t: Double) -> (Double, Double)? {
+        guard let grid = player.beatGrid, var first = grid.beatIndex(at: t) else { return nil }
+        while first > 0 && !grid.isDownbeat(first) { first -= 1 }
+        let next = first + grid.beatsPerBar
+        return (grid.beats[first], next < grid.beats.count ? grid.beats[next] : player.duration)
     }
 
     private func drawWaveform(ctx: GraphicsContext, size: CGSize, map: TimelineMapping, now: Double) {
@@ -300,7 +511,7 @@ struct ScrollingTimelineView: View {
     private var inactiveLoops: [LoopRegion] {
         var loops = player.otherLoops
         if case .newLoop = drag, draftLoop != nil, let a = player.loopStart, let b = player.loopEnd {
-            loops.append(LoopRegion(start: a, end: b))
+            loops.append(LoopRegion(start: a, end: b, name: player.loopName))
         }
         return loops
     }
@@ -308,9 +519,19 @@ struct ScrollingTimelineView: View {
     /// Strong while looping or being edited, faint when the loop is switched off.
     private var loopIsActive: Bool { player.loopEnabled || draftLoop != nil }
 
-    /// "Loop", or "Loop 2" when there are several.
-    private func loopName(start: Double) -> String {
-        player.loopNumber(start: start).map { "Loop \($0)" } ?? "Loop"
+    /// The loop's name, or "Loop" ("Loop 2" when there are several) if it has none.
+    private func title(of target: LoopTarget) -> String {
+        switch target {
+        case .active:
+            player.loopName ?? player.loopNumber(start: player.loopStart ?? 0).map { "Loop \($0)" } ?? "Loop"
+        case .other(let loop):
+            loop.name ?? player.loopNumber(start: loop.start).map { "Loop \($0)" } ?? "Loop"
+        }
+    }
+
+    private func startRenaming(_ target: LoopTarget) {
+        newName = target.region?.name ?? (target.region == nil ? player.loopName ?? "" : "")
+        renaming = target
     }
 
     private func drawLoopRegion(_ a: Double, _ b: Double, strong: Bool, ctx: GraphicsContext, size: CGSize,
@@ -324,10 +545,18 @@ struct ScrollingTimelineView: View {
         let rect = CGRect(x: map.x(a), y: 0, width: max(1, map.x(b) - map.x(a)), height: size.height)
         ctx.stroke(Path(rect.insetBy(dx: 0.5, dy: 0.5)),
                    with: .color(.brand.opacity(strong ? 0.8 : 0.35)), lineWidth: 1)
+        #if os(iOS)
+        // Handles on the active loop's edges: drag them to resize (elsewhere, dragging scrolls).
+        if strong {
+            for x in [rect.minX, rect.maxX] {
+                ctx.fill(Path(roundedRect: CGRect(x: x - 3, y: size.height / 2 - 18, width: 6, height: 36),
+                              cornerRadius: 3), with: .color(.brand))
+            }
+        }
+        #endif
     }
 
     /// Label at the top of a loop: filled for the active loop, outlined for the others.
-    /// Taps go through, so dragging on it moves the loop.
     private func loopLabel(_ text: String, strong: Bool, filled: Bool) -> some View {
         Text(text)
             .font(.caption.weight(.semibold))
@@ -345,7 +574,21 @@ struct ScrollingTimelineView: View {
             .allowsHitTesting(false)
     }
 
-    /// Where a long press on the loop a...b opens its menu.
+    /// iPhone/iPad: tapping a loop's label renames it (the waveform's touch gesture handles the tap,
+    /// see `labelTarget`, since a button there wouldn't get it). Mac: Rename… is in the right-click menu.
+    @ViewBuilder
+    private func renameButton<Label: View>(_ label: Label, target: LoopTarget) -> some View {
+        #if os(iOS)
+        label
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Renames the loop")
+            .accessibilityAction { startRenaming(target) }
+        #else
+        label
+        #endif
+    }
+
+    /// Where a right-click on the loop a...b opens its menu.
     private func menuArea(_ a: Double, _ b: Double, map: TimelineMapping) -> some View {
         Color.clear
             .contentShape(Rectangle())
@@ -362,6 +605,9 @@ struct ScrollingTimelineView: View {
                systemImage: player.loopEnabled ? "repeat.circle" : "repeat") {
             player.loopEnabled.toggle()
         }
+        #if os(macOS)
+        Button("Rename…", systemImage: "pencil") { startRenaming(.active) }
+        #endif
         Button("Delete Loop", systemImage: "trash", role: .destructive) {
             player.clearLoop()
         }
@@ -374,6 +620,9 @@ struct ScrollingTimelineView: View {
             player.activateLoop(loop)
             player.seek(to: loop.start)
         }
+        #if os(macOS)
+        Button("Rename…", systemImage: "pencil") { startRenaming(.other(loop)) }
+        #endif
         Button("Delete Loop", systemImage: "trash", role: .destructive) {
             player.deleteLoop(loop)
         }

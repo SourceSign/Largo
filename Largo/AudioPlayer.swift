@@ -77,6 +77,8 @@ final class AudioPlayer: ObservableObject {
     /// More loops besides the active one above. Only the active one plays; tapping another
     /// makes it the active one.
     @Published private(set) var otherLoops: [LoopRegion] = []
+    /// The active loop's name, if the user gave it one.
+    @Published private(set) var loopName: String?
     /// Recently opened songs for the "Open Recent" menu, newest first.
     @Published private(set) var recentSongs: [RecentSong] = []
 
@@ -221,6 +223,7 @@ final class AudioPlayer: ObservableObject {
             loopEnd = nil
             loopEnabled = false
             otherLoops = []
+            loopName = nil
             waveform = []
             errorMessage = nil
             chordAnalysis = nil
@@ -407,6 +410,7 @@ final class AudioPlayer: ObservableObject {
             loopEnabled = saved.loopEnabled && hasValidLoop
         }
         otherLoops = saved.otherLoops ?? []
+        loopName = saved.loopName
         seek(to: saved.position)
         if saved.beatsPerBar != nil || saved.downbeatOffset != nil {
             pendingBars = (saved.beatsPerBar, saved.downbeatOffset)
@@ -430,6 +434,7 @@ final class AudioPlayer: ObservableObject {
         settings.loopEnd = loopEnd
         settings.loopEnabled = loopEnabled
         settings.otherLoops = otherLoops.isEmpty ? nil : otherLoops
+        settings.loopName = loopName
         if let grid = beatGrid {
             settings.beatsPerBar = grid.beatsPerBar
             settings.downbeatOffset = grid.downbeatOffset
@@ -556,26 +561,40 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    // MARK: Fast forward and rewind
+    // MARK: Scrubbing, fast forward and rewind
 
     private var scanTimer: Timer?
-    private var resumeAfterScan = false
+    private var resumeAfterScrub = false
+
+    /// Starts moving the position by hand (dragging the waveform, or holding ⏪/⏩): playback
+    /// pauses and continues from the new position in `endScrub`.
+    func beginScrub() {
+        resumeAfterScrub = isPlaying
+        if isPlaying {
+            updateCurrentTime()
+            stopInternal()
+        }
+    }
+
+    func scrub(to time: Double) {
+        currentTime = min(max(0, time), duration)
+    }
+
+    func endScrub() {
+        if resumeAfterScrub && currentTime < duration { play() }
+        resumeAfterScrub = false
+    }
 
     /// While the ⏪/⏩ button is held: the position moves silently (the waveform follows), faster
     /// after two seconds. Playback continues from there when the button is let go.
     func beginScan(forward: Bool) {
         guard scanTimer == nil else { return }
-        resumeAfterScan = isPlaying
-        if isPlaying {
-            updateCurrentTime()
-            stopInternal()
-        }
+        beginScrub()
         let start = Date()
         scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { _ in
             Task { @MainActor in
                 let speed = Date().timeIntervalSince(start) < 2 ? 4.0 : 12.0 // song seconds per second
-                let t = self.currentTime + (forward ? speed : -speed) / 30
-                self.currentTime = min(max(0, t), self.duration)
+                self.scrub(to: self.currentTime + (forward ? speed : -speed) / 30)
             }
         }
     }
@@ -583,8 +602,7 @@ final class AudioPlayer: ObservableObject {
     func endScan() {
         scanTimer?.invalidate()
         scanTimer = nil
-        if resumeAfterScan && currentTime < duration { play() }
-        resumeAfterScan = false
+        endScrub()
     }
 
     // MARK: Loop editing
@@ -612,6 +630,7 @@ final class AudioPlayer: ObservableObject {
     }
 
     func clearLoop() {
+        loopName = nil
         loopStart = nil
         loopEnd = nil
         loopEnabled = false
@@ -622,6 +641,7 @@ final class AudioPlayer: ObservableObject {
     func addLoop(start: Double, end: Double) {
         keepActiveLoop()
         setLoop(start: start, end: end)
+        loopName = nil
     }
 
     /// Makes another loop the active one (and turns looping on); the previous active loop is kept.
@@ -629,10 +649,22 @@ final class AudioPlayer: ObservableObject {
         otherLoops.removeAll { $0.id == loop.id }
         keepActiveLoop()
         setLoop(start: loop.start, end: loop.end)
+        loopName = loop.name
     }
 
     func deleteLoop(_ loop: LoopRegion) {
         otherLoops.removeAll { $0.id == loop.id }
+    }
+
+    /// Names the active loop (`loop` nil) or another one; an empty name goes back to "Loop 2"…
+    func renameLoop(_ loop: LoopRegion?, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newName = trimmed.isEmpty ? nil : trimmed
+        if let loop, let i = otherLoops.firstIndex(where: { $0.id == loop.id }) {
+            otherLoops[i].name = newName
+        } else if loop == nil {
+            loopName = newName
+        }
     }
 
     /// 1, 2, 3… by position in the song, counting the active loop too; nil while there's only one.
@@ -645,7 +677,7 @@ final class AudioPlayer: ObservableObject {
 
     private func keepActiveLoop() {
         if let a = loopStart, let b = loopEnd, hasValidLoop {
-            otherLoops.append(LoopRegion(start: a, end: b))
+            otherLoops.append(LoopRegion(start: a, end: b, name: loopName))
         }
     }
 

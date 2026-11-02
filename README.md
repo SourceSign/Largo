@@ -12,11 +12,16 @@ part until you've got it. Everything runs on the device; Largo collects no data.
   − / + and a cents ruler. Chords, key and tempo display follow the settings.
 - **Scrolling waveform**: the playhead stays in the center and the song moves past it, with bar
   lines, bar numbers and a chord lane underneath. Tap to jump, tap a chord to jump to it, pinch or
-  ⌘+/⌘− to zoom.
-- **Loops**, like regions in Capo: drag across the waveform to create one, drag its edges to resize
-  it, drag inside it to move it. A song can have several loops; one is active, and tapping another
-  makes it the active one. Long-press (right-click on the Mac) for *Turn Loop Off*, *Use This Loop*
-  and *Delete Loop*. Playback repeats the active loop without gaps.
+  ⌘+/⌘− to zoom. On iPhone and iPad, drag to scroll through the song.
+- **Loops**, like regions in Capo. Edges snap to the beats.
+  - iPhone/iPad: press and hold, then drag to draw a loop (held inside a loop: move it);
+    double-tap for a loop of that bar; drag the handles on the active loop's edges to resize it;
+    long-press a loop for *Turn Loop Off*, *Use This Loop* and *Delete Loop*; tap its label to
+    name it ("Chorus", "Solo").
+  - Mac: drag to draw a loop, drag its edges to resize it, inside it to move it; right-click for
+    the menu (including *Rename…*).
+  - A song can have several loops; one is active, and tapping another makes it the active one.
+    Playback repeats the active loop without gaps.
 - **Chord, key, tempo and bar detection** (see below). Chords snap to beats. On Mac and iPad the
   "…" menu switches between 3/4 and 4/4 and moves the bar lines if the downbeat was guessed wrong.
 - **Remembers every song**: speed, key, loop, bars, position and zoom are restored when a song is

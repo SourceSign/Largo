@@ -84,13 +84,16 @@ cd LargoCore && swift test
   The player's loop only updates when a drag ends: `setLoop` reschedules audio.
 - **Song library** (`SongLibrary.swift`): a song's ID is a SHA-256 fingerprint of
   title + artist + duration (rounded to the second) – deliberately simple (KISS); unknown songs
-  just start fresh. Settings JSON in Application Support/Songs. iOS copies the audio into the
-  library; the **Mac does not copy songs** (security-scoped bookmark, entitlement in
-  `Largo-macOS.entitlements`). Saved automatically (throttled), on pause, on song switch,
+  just start fresh. Settings JSON in Application Support/Songs. **Songs aren't copied:** a bookmark
+  to the original (security-scoped on the Mac, entitlement in `Largo-macOS.entitlements`). Exceptions:
+  files dropped onto Largo on iPad (iOS lends a temporary copy) are copied into the library, the demo
+  is stored by name (`bundledFile`, the app's path changes with updates). Copies from Largo 1.0 are
+  deleted once the song is reopened from its original. Saved automatically (throttled), on pause, on song switch,
   backgrounding (iOS) and quit (Mac).
 - **Analysis cache:** waveform + `SongAnalysis` in Caches/Songs. When chord/beat detection or
   waveform output changes, **bump `SongLibrary.analysisVersion`** so old results are recomputed;
-  `cleanUpCaches()` deletes outdated versions at launch.
+  `cleanUpCaches()` deletes outdated versions at launch, and all caches (waveform, analysis,
+  stems) of songs outside the 10 recent ones (`maxSongsWithCaches`).
 - **Stems:** when a song is opened, its stems (vocals, guitar, piano – shown as "Keys" –, bass,
   drums, other) come from Caches/Songs/<id>.stems-v1 or are separated in the background
   (~40 s per song on an iPhone, ~18 s on an M2). One `AVAudioPlayerNode` per stem, all mixed
@@ -98,7 +101,7 @@ cd LargoCore && swift test
   (`startPlayers`): `play(at:)` with a host time drifts apart once time-pitch changes the speed.
   The Neural Engine gives wrong results, so the model runs on `.cpuAndGPU`; iOS doesn't allow GPU
   work in the background, so an interrupted separation restarts when the app becomes active.
-  Stems are kept for the 10 recent songs; bump `SongLibrary.stemsVersion` when the model changes.
+  Bump `SongLibrary.stemsVersion` when the model changes.
   Demucs is MIT-licensed: its license text must be shown in the app.
 - **Detection quality:** works well on the demo; on real recordings, sustained notes and the 7th
   overtone can produce false seventh chords. A global `seventhWeight` change loses real 7ths

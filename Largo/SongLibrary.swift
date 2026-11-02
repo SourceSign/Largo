@@ -8,10 +8,13 @@ struct SongSettings: Codable, Equatable {
     var title: String
     var artist: String?
     var duration: Double
-    /// iPhone/iPad: the library's own copy of the audio, relative to `SongLibrary.folder`.
-    var audioFile: String?
-    /// Mac: a security-scoped bookmark to the original file (songs aren't copied on the Mac).
+    /// A bookmark to the original file, so songs don't have to be copied. (Security-scoped on the Mac.)
     var bookmark: Data?
+    /// iPhone/iPad: the library's own copy of the audio, relative to `SongLibrary.folder`. Only for
+    /// files dropped onto Largo (which are lent as a temporary copy) and songs opened in Largo 1.0.
+    var audioFile: String?
+    /// A song shipped with the app (the demo), by file name: the app's location changes with updates.
+    var bundledFile: String?
 
     var rate: Float = 1
     var semitones = 0
@@ -44,7 +47,7 @@ struct LoopRegion: Codable, Equatable, Identifiable {
 /// Songs Largo has opened, with their settings, in the app's own storage:
 ///
 ///     Application Support/Songs/<id>.json       settings
-///     Application Support/Songs/<id>.mp3        iPhone/iPad only: copy of the audio
+///     Application Support/Songs/<id>.mp3        iPhone/iPad, dropped files only: copy of the audio
 ///     Caches/Songs/<id>.waveform                cached waveform peaks (raw Float32)
 ///     Caches/Songs/<id>.analysis-v1.json        cached chords, key and beats
 ///     Caches/Songs/<id>.stems-v1/<stem>.m4a     instruments separated by StemSeparator
@@ -88,39 +91,75 @@ enum SongLibrary {
         try? data.write(to: settingsURL(id), options: .atomic)
     }
 
-    /// Remembers where the song's audio is, so it can be reopened after a restart.
-    /// iPhone/iPad copy it into the library, since permission to read a file from the Files app
-    /// doesn't last. The Mac keeps a bookmark to the original file instead of a copy.
+    /// Remembers where the song's audio is, so it can be reopened after a restart: a bookmark to
+    /// the original file (it keeps working when the file is moved or renamed). Songs aren't copied,
+    /// except files dropped onto Largo on iPhone/iPad, which iOS only lends as a temporary copy.
     static func rememberAudio(at url: URL, id: String, in settings: inout SongSettings) {
-        #if os(macOS)
-        // Largo only has read access to user-selected files, and a security-scoped bookmark
-        // can't promise more than that: without .securityScopeAllowOnlyReadAccess, creating it fails.
+        if url.resolvingSymlinksInPath().path.hasPrefix(Bundle.main.bundleURL.resolvingSymlinksInPath().path) {
+            settings.bundledFile = url.lastPathComponent
+            removeCopy(in: &settings)
+            return
+        }
+        #if os(iOS)
+        let path = url.resolvingSymlinksInPath().path
+        if path.hasPrefix(FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path) {
+            settings.audioFile = importAudio(from: url, id: id) // dropped: the original isn't reachable
+            return
+        }
+        if url.deletingLastPathComponent().resolvingSymlinksInPath() == folder.resolvingSymlinksInPath() {
+            return // reopened from the library's own copy: nothing new to remember
+        }
+        #endif
         do {
-            settings.bookmark = try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
-                                                     includingResourceValuesForKeys: nil, relativeTo: nil)
+            settings.bookmark = try url.bookmarkData(options: bookmarkOptions, includingResourceValuesForKeys: nil,
+                                                     relativeTo: nil)
+            removeCopy(in: &settings)
         } catch {
             print("Could not create a bookmark for \(url.lastPathComponent): \(error)")
         }
-        #else
-        settings.audioFile = importAudio(from: url, id: id)
-        #endif
     }
 
-    /// Where to reopen the song from, or nil if the audio is gone (Mac: moved to another disk or deleted).
+    /// The original can be found again, so a copy from Largo 1.0 isn't needed anymore.
+    private static func removeCopy(in settings: inout SongSettings) {
+        guard let name = settings.audioFile else { return }
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        settings.audioFile = nil
+    }
+
+    #if os(macOS)
+    // Largo only has read access to user-selected files, and a security-scoped bookmark
+    // can't promise more than that: without .securityScopeAllowOnlyReadAccess, creating it fails.
+    private static let bookmarkOptions: URL.BookmarkCreationOptions = [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
+    private static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    // iOS bookmarks of files picked in the Files app keep access to them without extra options.
+    private static let bookmarkOptions: URL.BookmarkCreationOptions = []
+    private static let resolveOptions: URL.BookmarkResolutionOptions = []
+    #endif
+
+    /// Where to reopen the song from, or nil if the audio is gone (deleted, or on a disk or in a
+    /// cloud folder that isn't available).
     static func audioURL(of settings: SongSettings) -> URL? {
-        #if os(macOS)
-        guard let bookmark = settings.bookmark else { return nil }
-        var isStale = false // a fresh bookmark is saved whenever the song is opened
-        guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope,
-                                 relativeTo: nil, bookmarkDataIsStale: &isStale) else { return nil }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
-        #else
-        guard let name = settings.audioFile else { return nil }
-        let url = folder.appendingPathComponent(name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        if let name = settings.bundledFile {
+            return Bundle.main.url(forResource: (name as NSString).deletingPathExtension,
+                                   withExtension: (name as NSString).pathExtension)
+        }
+        if let bookmark = settings.bookmark {
+            var isStale = false // a fresh bookmark is saved whenever the song is opened
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: resolveOptions, relativeTo: nil,
+                                  bookmarkDataIsStale: &isStale) {
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+            }
+        }
+        #if os(iOS)
+        if let name = settings.audioFile {
+            let url = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
         #endif
+        return nil
     }
 
     #if os(iOS)
@@ -166,8 +205,9 @@ enum SongLibrary {
 
     /// Bump when the separation model or its output changes, so old stems are separated again.
     nonisolated static let stemsVersion = 1
-    /// Stems are big (about 30 MB per song), so they're kept only for the recently opened songs.
-    static let maxSongsWithStems = maxRecentSongs
+    /// Waveform, analysis and stems (about 35 MB per song) are kept only for the recently opened
+    /// songs; for older ones they're computed again when the song is opened.
+    static let maxSongsWithCaches = maxRecentSongs
 
     nonisolated static func stemsFolder(for id: String) -> URL {
         cacheFolder.appendingPathComponent("\(id).stems-v\(stemsVersion)", isDirectory: true)
@@ -197,22 +237,26 @@ enum SongLibrary {
         cacheFolder.appendingPathComponent("\(id).analysis-v\(analysisVersion).json")
     }
 
-    /// Run at launch: deletes analysis results from older detection versions, stems of songs that
-    /// aren't among the recent ones (or from an older model, or never finished), and moves cache
-    /// files from where earlier builds kept them (next to the settings) into the Caches folder.
+    /// Run at launch: deletes the waveform, analysis and stems of songs that aren't among the recent
+    /// ones, results from an older detection version or model, and separations that never finished.
+    /// Also moves cache files from where earlier builds kept them (next to the settings) into Caches.
     static func cleanUpCaches() {
         let fm = FileManager.default
-        let current = ".analysis-v\(analysisVersion).json"
-        let keepStems = Set(recentSongIDs.prefix(maxSongsWithStems).map { "\($0).stems-v\(stemsVersion)" })
+        let keep = Set(recentSongIDs.prefix(maxSongsWithCaches))
+        let currentAnalysis = ".analysis-v\(analysisVersion).json"
+        let currentStems = ".stems-v\(stemsVersion)"
         for oldFolder in [folder, cacheFolder] {
             for name in (try? fm.contentsOfDirectory(atPath: oldFolder.path)) ?? [] {
                 let file = oldFolder.appendingPathComponent(name)
+                let isStems = name.contains(".stems-")
                 let isAnalysis = name.contains(".analysis-v")
-                if name.contains(".stems-") {
-                    if !keepStems.contains(name) { try? fm.removeItem(at: file) }
-                } else if isAnalysis && !name.hasSuffix(current) {
-                    try? fm.removeItem(at: file) // outdated detection version
-                } else if oldFolder == folder && (isAnalysis || name.hasSuffix(".waveform")) {
+                guard isStems || isAnalysis || name.hasSuffix(".waveform") else { continue } // settings, audio
+                let id = String(name.prefix { $0 != "." })
+                let outdated = (isStems && !name.hasSuffix(currentStems))
+                    || (isAnalysis && !name.hasSuffix(currentAnalysis))
+                if outdated || !keep.contains(id) {
+                    try? fm.removeItem(at: file)
+                } else if oldFolder == folder {
                     let destination = cacheFolder.appendingPathComponent(name)
                     if fm.fileExists(atPath: destination.path) {
                         try? fm.removeItem(at: file)

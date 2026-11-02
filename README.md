@@ -25,7 +25,8 @@ part until you've got it. Everything runs on the device; Largo collects no data.
 - **Chord, key, tempo and bar detection** (see below). Chords snap to beats. On Mac and iPad the
   "…" menu switches between 3/4 and 4/4 and moves the bar lines if the downbeat was guessed wrong.
 - **Remembers every song**: speed, key, loop, bars, position and zoom are restored when a song is
-  opened again; the last song reopens at launch. Waveform and analysis are cached.
+  opened again; the last song reopens at launch. Waveform, analysis and instrument tracks are
+  cached for the 10 most recent songs (older ones are computed again when opened).
 - **Demo song** built in; it opens on first launch.
 - Cover art from the file's tags, background playback and AirPlay on iOS, light and dark mode.
 
@@ -57,9 +58,9 @@ part until you've got it. Everything runs on the device; Largo collects no data.
 ### Opening songs
 
 MP3, M4A (AAC), WAV, AIFF, FLAC and CAF from the Files app, iCloud Drive or the Finder (also by
-drag and drop onto the window). On iPhone and iPad Largo keeps a copy of each song in its own
-storage, since file permissions from the Files app don't last; on the Mac it keeps a bookmark to
-the original file instead. Copy-protected Apple Music tracks can't be opened.
+drag and drop onto the window). Largo doesn't copy songs: it keeps a bookmark to the original
+file (it keeps working when the file is moved or renamed). Only files dropped onto Largo on the
+iPad are copied, since iOS only lends them. Copy-protected Apple Music tracks can't be opened.
 
 ## How chord detection works
 

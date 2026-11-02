@@ -48,12 +48,11 @@ existing analysis. Network + external STFT gives exactly the original model's re
 - Core ML vs. PyTorch: 19–25 dB signal-to-difference – same for fp32 and fp16, so it comes from
   segmenting/random shift in the PyTorch reference, not from precision. Judge by ear.
 
-### In the app (Swift, branch `stem-separation-test`)
+### In the app (Swift)
 
-`Largo/StemSeparator.swift` (DEBUG only) does the whole thing in the app: STFT and inverse STFT
-with vDSP, the network with Core ML on CPU + GPU. Start it with the layers button (iPhone), the
-"…" menu → *Separate Stems (Test)* (Mac/iPad) or the launch arguments `-open <song> -separateStems`.
-Stems go to Documents/Stems (on iOS visible in the Files app under "On My iPhone → Largo").
+`Largo/StemSeparator.swift` does the whole thing in the app: STFT and inverse STFT with vDSP, the
+network with Core ML on CPU + GPU. (During the test, a DEBUG button started it and wrote WAVs to
+Documents/Stems; the app now separates every opened song in the background and caches AAC stems.)
 
 | Device | Time for the 4:16 song |
 |---|---|
@@ -64,8 +63,8 @@ Stems go to Documents/Stems (on iOS visible in the Files app under "On My iPhone
 The Swift stems match the Python ones (20–27 dB) once aligned: AVAudioFile skips the MP3
 encoder delay (528 samples), torchaudio doesn't.
 
-**Careful:** the model is copied to `Largo/Demucs.mlpackage` (ignored by git). As long as it's
-there, *every* build includes it – also on `main`. Delete it before archiving for the App Store.
+The app ships the 6-stem model as `Largo/Demucs.mlpackage` (in git, 74 MB). To change the model,
+convert it with `convert.py` and replace that folder. Don't delete it: separation needs it.
 
 ## Open questions
 

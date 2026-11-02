@@ -1,6 +1,6 @@
 # Datenschutzerklärung für Largo
 
-*Stand: 16. Oktober 2026* · [English version below](#privacy-policy-for-largo)
+*Stand: 2. November 2026* · [English version below](#privacy-policy-for-largo)
 
 ## Verantwortlich
 
@@ -16,7 +16,7 @@ Largo erhebt, speichert und überträgt keine personenbezogenen Daten. Alles, wa
 
 ## Welche Daten verarbeitet Largo?
 
-- **Deine Musikdateien:** Wenn du einen Song öffnest, analysiert Largo ihn auf deinem Gerät (Wellenform, Akkorde, Tonart, Tempo, Takte). Auf iPhone und iPad legt Largo dafür eine Kopie des Songs im eigenen Speicherbereich der App ab; auf dem Mac merkt sich Largo nur, wo die Originaldatei liegt.
+- **Deine Musikdateien:** Wenn du einen Song öffnest, analysiert Largo ihn auf deinem Gerät (Wellenform, Akkorde, Tonart, Tempo, Takte) und trennt ihn in Instrumente (Gesang, Gitarre, Keys, Bass, Schlagzeug). Die getrennten Spuren werden im Cache der App gespeichert, für die zuletzt geöffneten Songs. Largo merkt sich nur, wo die Originaldatei liegt; nur Dateien, die du auf dem iPad per Drag & Drop in Largo ziehst, werden in den Speicherbereich der App kopiert.
 - **Deine Einstellungen pro Song:** zum Beispiel Geschwindigkeit, Tonart, Loop und Position. Sie werden lokal auf deinem Gerät gespeichert, damit du beim nächsten Öffnen dort weitermachen kannst.
 
 Diese Daten verlassen dein Gerät nicht. Largo hat keine Server, keine Benutzerkonten und baut selbst keine Internetverbindung auf.
@@ -47,7 +47,7 @@ Wenn sich Largo so ändert, dass Daten anders verarbeitet werden, passen wir die
 
 # Privacy Policy for Largo
 
-*Last updated: October 16, 2026*
+*Last updated: November 2, 2026*
 
 ## Responsible party
 
@@ -63,7 +63,7 @@ Largo does not collect, store or transmit any personal data. Everything the app 
 
 ## What data does Largo process?
 
-- **Your music files:** When you open a song, Largo analyzes it on your device (waveform, chords, key, tempo, bars). On iPhone and iPad, Largo keeps a copy of the song in the app's own storage; on the Mac, it only remembers where the original file is.
+- **Your music files:** When you open a song, Largo analyzes it on your device (waveform, chords, key, tempo, bars) and separates it into instruments (vocals, guitar, keys, bass, drums). The separated tracks are stored in the app's cache for the songs you opened most recently. Largo only remembers where the original file is; only files you drag onto Largo on the iPad are copied into the app's own storage.
 - **Your settings for each song:** for example speed, key, loop and position. They are stored locally on your device so you can pick up where you left off.
 
 This data never leaves your device. Largo has no servers and no user accounts, and it does not connect to the internet itself.

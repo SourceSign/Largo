@@ -931,12 +931,12 @@ final class AudioPlayer: ObservableObject {
 
     /// Opens a song from the "Open Recent" menu, with its saved speed, key, loop and position.
     func openRecentSong(_ id: String) {
-        // The song's settings say where its audio is (iPhone/iPad: copy, Mac: bookmark).
+        // The song's settings say where its audio is (a bookmark to the original file).
         guard let saved = SongLibrary.settings(for: id) else { return }
-        // nil means the file is gone (deleted, or moved to another disk on the Mac).
+        // nil means the file is gone (deleted, or on a disk or cloud folder that isn't available).
         // Unlike at launch, the user picked this song, so tell them why nothing happens.
         guard let url = SongLibrary.audioURL(of: saved) else {
-            errorMessage = "“\(saved.title)” can't be found. It may have been moved or deleted."
+            errorMessage = "“\(saved.title)” can't be found. It may have been deleted – please open it again."
             return
         }
         // librarySong: reuse the saved title/artist, so the song keeps the same ID

@@ -3,7 +3,7 @@
 Practice player for learning songs by ear (in the spirit of Capo): slow down without changing
 pitch, transpose, loop sections, and follow detected chords, key, tempo and bars on a scrolling
 waveform. One SwiftUI app for iPhone, iPad and Mac (bundle ID `de.sourcesign.Largo`).
-Version 1.0 is in App Store review / TestFlight.
+Version 1.0 was submitted to the App Store; 1.1 (instrument separation, mixer, multiple loops) is being prepared.
 
 ## Layout
 

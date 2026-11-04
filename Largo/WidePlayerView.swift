@@ -38,7 +38,7 @@ struct CommandBar: View {
     private var transport: some View {
         HStack(spacing: 10) {
             SpeedButton(player: player, font: .body.weight(.medium))
-            barButton("gobackward.5", help: "Back 5 s (←)") { player.skip(by: -5) }
+            ScanButton(player: player, forward: false, size: 18)
             Button { player.togglePlay() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 24))
@@ -46,7 +46,7 @@ struct CommandBar: View {
                     .contentShape(Rectangle())
             }
             .help("Play / Pause (Space)")
-            barButton("goforward.5", help: "Forward 5 s (→)") { player.skip(by: 5) }
+            ScanButton(player: player, forward: true, size: 18)
             KeyButton(player: player, font: .body.weight(.medium))
         }
         .buttonStyle(.plain)
@@ -128,16 +128,6 @@ struct CommandBar: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("More")
-    }
-
-    private func barButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.title2)
-                .frame(width: 30, height: 30)
-                .contentShape(Rectangle())
-        }
-        .help(help)
     }
 }
 

@@ -127,60 +127,6 @@ struct CompactPlayerView: View {
     }
 }
 
-/// ⏪ and ⏩ like in Apple Music: tap to jump to the beginning or the end, press and hold to
-/// rewind or fast forward.
-struct ScanButton: View {
-    @ObservedObject var player: AudioPlayer
-    let forward: Bool
-    @State private var isPressed = false
-    @State private var isScanning = false
-    @State private var holdTask: Task<Void, Never>?
-
-    var body: some View {
-        Image(systemName: forward ? "forward.fill" : "backward.fill")
-            .font(.system(size: 30))
-            .frame(width: 56, height: 56)
-            .contentShape(Rectangle())
-            .scaleEffect(isPressed ? 0.85 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: isPressed)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !isPressed else { return }
-                        isPressed = true
-                        // Held long enough: start scanning; let go before that: it's a tap.
-                        holdTask = Task {
-                            try? await Task.sleep(for: .milliseconds(350))
-                            guard !Task.isCancelled else { return }
-                            isScanning = true
-                            player.beginScan(forward: forward)
-                        }
-                    }
-                    .onEnded { _ in
-                        holdTask?.cancel()
-                        holdTask = nil
-                        isPressed = false
-                        if isScanning {
-                            isScanning = false
-                            player.endScan()
-                        } else if forward {
-                            player.skipToEnd()
-                        } else {
-                            player.returnToStart()
-                        }
-                    }
-            )
-            .sensoryFeedback(.impact(weight: .light), trigger: isScanning) { _, new in new }
-            .accessibilityElement()
-            .accessibilityLabel(forward ? "Skip to End" : "Back to Start")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { forward ? player.skipToEnd() : player.returnToStart() }
-            .accessibilityAction(named: forward ? "Forward 5 seconds" : "Back 5 seconds") {
-                player.skip(by: forward ? 5 : -5)
-            }
-    }
-}
-
 /// The player's background, like in Apple Music: the cover art filling the screen, strongly
 /// blurred and a little darkened, so the song's colors fill the screen.
 struct ArtworkBackground: View {

@@ -43,10 +43,9 @@ struct CompactPlayerView: View {
             ScrollingTimelineView(player: player)
                 .aspectRatio(1, contentMode: .fit)
             VStack(spacing: 0) {
-                HStack(alignment: .top) {
-                    titleRow
-                    topButtons
-                }
+                topButtons
+                    .padding(.bottom, 4)
+                titleRow
                 Spacer(minLength: 8)
                 PositionSlider(player: player)
                 Spacer(minLength: 8)
@@ -71,7 +70,6 @@ struct CompactPlayerView: View {
             }
             .foregroundStyle(.primary) // white on the cover-art background, like the other controls
         }
-        .fixedSize(horizontal: verticalSizeClass == .compact, vertical: false)
     }
 
     private var titleRow: some View {

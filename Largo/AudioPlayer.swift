@@ -130,7 +130,9 @@ final class AudioPlayer: ObservableObject {
         timePitch.overlap = 8 // higher quality time stretching
         #if os(iOS)
         // .playback: plays with the ring/silent switch on silent, and in the background. Set once.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        Task.detached {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        }
         #endif
         observeAudioSystem()
         // Save a moment after changes (throttled, since the playhead changes many times a second).

@@ -633,12 +633,15 @@ final class AudioPlayer: ObservableObject {
         guard scanTimer == nil else { return }
         beginScrub()
         let start = Date()
-        scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { _ in
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { _ in
             Task { @MainActor in
                 let speed = Date().timeIntervalSince(start) < 2 ? 4.0 : 12.0 // song seconds per second
                 self.scrub(to: self.currentTime + (forward ? speed : -speed) / 30)
             }
         }
+        // .common: also fires while the Mac holds the mouse button down (event tracking mode).
+        RunLoop.main.add(timer, forMode: .common)
+        scanTimer = timer
     }
 
     func endScan() {

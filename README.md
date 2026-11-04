@@ -32,7 +32,7 @@ part until you've got it. Everything runs on the device; Largo collects no data.
 
 ### Layouts
 
-- **iPhone** – in the style of the Podcasts "Now Playing" screen: the waveform as a square
+- **iPhone** – in the style of the Podcasts "Now Playing" screen (in landscape like Apple Music: waveform on the left, controls on the right): the waveform as a square
   "cover", title with key and tempo, a time slider marking the loops, one row of controls
   (1× · ⏪ · play · ⏩ · key; tap ⏪/⏩ to jump to the start/end, hold to rewind/fast forward) and the
   system volume slider, on a background of the blurred cover art.

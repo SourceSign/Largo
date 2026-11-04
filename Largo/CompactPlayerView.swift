@@ -5,55 +5,88 @@ import LargoCore
 
 /// iPhone layout in the style of the Podcasts "Now Playing" screen:
 /// waveform square on top, title, song overview with times, then one row of controls.
+/// In landscape, like Apple Music: the waveform on the left, everything else on the right.
 struct CompactPlayerView: View {
     @ObservedObject var player: AudioPlayer
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
+        if verticalSizeClass == .compact {
+            landscape
+        } else {
+            portrait
+        }
+    }
+
+    private var portrait: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                if player.hasStems {
-                    StemsButton(player: player, arrowEdge: .top)
-                        .padding(.trailing, 4)
-                }
-                Button { player.isImporterPresented = true } label: {
-                    Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
-                }
-                .foregroundStyle(.primary) // white on the cover-art background, like the other controls
-            }
-            .padding(.bottom, 6)
+            topButtons
+                .padding(.bottom, 6)
 
             // The "cover": scrolling waveform with the chord lane.
             ScrollingTimelineView(player: player)
                 .aspectRatio(1, contentMode: .fit)
 
             Spacer(minLength: 16)
-
-            HStack(spacing: 12) {
-                CoverArt(image: player.artwork, size: 56)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.songTitle)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                    Text(player.keyAndTempo.isEmpty ? " " : player.keyAndTempo)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
+            titleRow
             Spacer(minLength: 16)
-
             PositionSlider(player: player)
-
             Spacer(minLength: 16)
-
             controlsRow
-
             Spacer(minLength: 16)
-
             volumeRow
+        }
+    }
+
+    private var landscape: some View {
+        HStack(spacing: 28) {
+            ScrollingTimelineView(player: player)
+                .aspectRatio(1, contentMode: .fit)
+            VStack(spacing: 0) {
+                HStack(alignment: .top) {
+                    titleRow
+                    topButtons
+                }
+                Spacer(minLength: 8)
+                PositionSlider(player: player)
+                Spacer(minLength: 8)
+                controlsRow
+                Spacer(minLength: 8)
+                volumeRow
+            }
+            .frame(maxWidth: 460)
+        }
+    }
+
+    /// Mixer and Open, at the top right.
+    private var topButtons: some View {
+        HStack {
+            Spacer()
+            if player.hasStems {
+                StemsButton(player: player, arrowEdge: .top)
+                    .padding(.trailing, 4)
+            }
+            Button { player.isImporterPresented = true } label: {
+                Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
+            }
+            .foregroundStyle(.primary) // white on the cover-art background, like the other controls
+        }
+        .fixedSize(horizontal: verticalSizeClass == .compact, vertical: false)
+    }
+
+    private var titleRow: some View {
+        HStack(spacing: 12) {
+            CoverArt(image: player.artwork, size: 56)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.songTitle)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                Text(player.keyAndTempo.isEmpty ? " " : player.keyAndTempo)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

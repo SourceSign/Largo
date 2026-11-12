@@ -32,6 +32,7 @@ struct StemsButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .accessibilityLabel("Mixer")
         .help("Mixer")
         .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {

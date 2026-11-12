@@ -19,6 +19,9 @@ struct SpeedButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // No keyboard focus, so Space always means Play/Pause (the Playback menu) and doesn't
+        // open the popover. Same for the other buttons in the player.
+        .focusable(false)
         .accessibilityLabel("Playback speed")
         .help("Playback speed")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
@@ -43,6 +46,7 @@ struct KeyButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .accessibilityLabel("Key and pitch")
         .help("Key and pitch")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {

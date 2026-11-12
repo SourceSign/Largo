@@ -45,6 +45,7 @@ struct CommandBar: View {
                     .frame(width: 36, height: 36)
                     .contentShape(Rectangle())
             }
+            .focusable(false)
             .help("Play / Pause (Space)")
             ScanButton(player: player, forward: true, size: 18)
             KeyButton(player: player, font: .body.weight(.medium))
@@ -126,6 +127,7 @@ struct CommandBar: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .focusable(false)
         .fixedSize()
         .help("More")
     }
@@ -189,6 +191,7 @@ private struct VolumeButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .help("Volume")
         .accessibilityLabel("Volume")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {

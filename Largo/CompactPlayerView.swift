@@ -20,9 +20,6 @@ struct CompactPlayerView: View {
 
     private var portrait: some View {
         VStack(spacing: 0) {
-            topButtons
-                .padding(.bottom, 6)
-
             // The "cover": scrolling waveform with the chord lane.
             ScrollingTimelineView(player: player)
                 .aspectRatio(1, contentMode: .fit)
@@ -35,6 +32,8 @@ struct CompactPlayerView: View {
             controlsRow
             Spacer(minLength: 16)
             volumeRow
+            Spacer(minLength: 12)
+            menuButtons(arrowEdge: .bottom)
         }
     }
 
@@ -43,7 +42,7 @@ struct CompactPlayerView: View {
             ScrollingTimelineView(player: player)
                 .aspectRatio(1, contentMode: .fit)
             VStack(spacing: 0) {
-                topButtons
+                menuButtons(arrowEdge: .top)
                     .padding(.bottom, 4)
                 titleRow
                 Spacer(minLength: 8)
@@ -57,12 +56,13 @@ struct CompactPlayerView: View {
         }
     }
 
-    /// Mixer and Open, at the top right.
-    private var topButtons: some View {
+    /// Mixer and Open, on the right: at the very bottom in portrait (like the buttons under
+    /// Apple Music's player), at the top in landscape.
+    private func menuButtons(arrowEdge: Edge) -> some View {
         HStack {
             Spacer()
             if player.hasStems {
-                StemsButton(player: player, arrowEdge: .top)
+                StemsButton(player: player, arrowEdge: arrowEdge)
                     .padding(.trailing, 4)
             }
             Button { player.isImporterPresented = true } label: {

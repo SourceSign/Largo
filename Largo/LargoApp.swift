@@ -5,8 +5,16 @@ struct LargoApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
-    @StateObject private var player = AudioPlayer()
+    // Not observed here (see MenuState): the views observe the player themselves.
+    @State private var player: AudioPlayer
+    @StateObject private var menu: MenuState
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let player = AudioPlayer()
+        _player = State(initialValue: player)
+        _menu = StateObject(wrappedValue: MenuState(player: player))
+    }
 
     var body: some Scene {
         #if os(macOS)
@@ -62,18 +70,18 @@ struct LargoApp: App {
             Button("Open…") { player.isImporterPresented = true }
                 .keyboardShortcut("o")
             Menu("Open Recent") {
-                ForEach(player.recentSongs) { song in
+                ForEach(menu.recentSongs) { song in
                     Button(song.artist.map { "\(song.title) – \($0)" } ?? song.title) {
                         player.openRecentSong(song.id)
                     }
                 }
-                if !player.recentSongs.isEmpty { Divider() }
+                if !menu.recentSongs.isEmpty { Divider() }
                 Button("Clear Menu") { player.clearRecentSongs() }
-                    .disabled(player.recentSongs.isEmpty)
+                    .disabled(menu.recentSongs.isEmpty)
             }
         }
         CommandMenu("Playback") {
-            Button(player.isPlaying ? "Pause" : "Play") { player.togglePlay() }
+            Button(menu.isPlaying ? "Pause" : "Play") { player.togglePlay() }
                 .keyboardShortcut(.space, modifiers: [])
             Button("Return to Start") { player.returnToStart() }
                 .keyboardShortcut(.return, modifiers: [])
@@ -102,9 +110,9 @@ struct LargoApp: App {
                 .keyboardShortcut("[", modifiers: [])
             Button("Set Loop End") { player.setLoopEndHere() }
                 .keyboardShortcut("]", modifiers: [])
-            Button(player.loopEnabled ? "Disable Loop" : "Enable Loop") { player.loopEnabled.toggle() }
+            Button(menu.loopEnabled ? "Disable Loop" : "Enable Loop") { player.loopEnabled.toggle() }
                 .keyboardShortcut("l", modifiers: [])
-                .disabled(!player.hasValidLoop)
+                .disabled(!menu.hasValidLoop)
             Button("Delete Loop") { player.clearLoop() }
                 .keyboardShortcut("l", modifiers: .shift)
         }

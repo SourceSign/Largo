@@ -92,8 +92,13 @@ struct CompactPlayerView: View {
     private var volumeRow: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
+            #if targetEnvironment(simulator)
+            // The Simulator doesn't draw the system volume slider; a stand-in, e.g. for screenshots.
+            MusicSlider(value: .constant(0.6), in: 0...1)
+            #else
             SystemVolumeSlider()
                 .frame(height: 34)
+            #endif
             Image(systemName: "speaker.wave.3.fill")
         }
         .font(.footnote)

@@ -2,3 +2,4 @@
 output/
 *.mlpackage
 __pycache__/
+*.onnx

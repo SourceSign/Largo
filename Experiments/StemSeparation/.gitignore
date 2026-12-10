@@ -3,3 +3,5 @@ output/
 *.mlpackage
 __pycache__/
 *.onnx
+.venv-litert/
+*.tflite

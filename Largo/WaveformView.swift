@@ -160,13 +160,13 @@ struct ScrollingTimelineView: View {
             ForEach(inactiveLoops) { loop in
                 if map.x(loop.end) - map.x(loop.start) >= 64 { // only when the label fits
                     let target: LoopTarget = player.otherLoops.contains(loop) ? .other(loop) : .active
-                    renameButton(loopLabel(title(of: target), strong: false, filled: false), target: target)
+                    renameButton(loopLabel(title(of: target), strong: false, filled: false, hasMix: loop.mix != nil), target: target)
                     .position(x: (map.x(loop.start) + map.x(loop.end)) / 2, y: 18)
                 }
             }
             if let (a, b) = displayedLoop, map.x(b) - map.x(a) >= 54 {
                 renameButton(loopLabel(draftLoop == nil ? title(of: .active) : "Loop", strong: loopIsActive,
-                                       filled: true), target: .active)
+                                       filled: true, hasMix: showsActiveMix), target: .active)
                     .position(x: (map.x(a) + map.x(b)) / 2, y: 18)
             }
         }
@@ -548,7 +548,7 @@ struct ScrollingTimelineView: View {
     private var inactiveLoops: [LoopRegion] {
         var loops = player.otherLoops
         if case .newLoop = drag, draftLoop != nil, let a = player.loopStart, let b = player.loopEnd {
-            loops.append(LoopRegion(start: a, end: b, name: player.loopName))
+            loops.append(LoopRegion(start: a, end: b, name: player.loopName, mix: player.loopMix))
         }
         return loops
     }
@@ -562,18 +562,16 @@ struct ScrollingTimelineView: View {
         #endif
     }
 
+    /// The active loop has its own mix (a new loop being drawn doesn't).
+    private var showsActiveMix: Bool {
+        if case .newLoop = drag { return false }
+        return player.loopMix != nil
+    }
+
     /// Strong while looping or being edited, faint when the loop is switched off.
     private var loopIsActive: Bool { player.loopEnabled || draftLoop != nil }
 
-    /// The loop's name, or "Loop" ("Loop 2" when there are several) if it has none.
-    private func title(of target: LoopTarget) -> String {
-        switch target {
-        case .active:
-            player.loopName ?? player.loopNumber(start: player.loopStart ?? 0).map { "Loop \($0)" } ?? "Loop"
-        case .other(let loop):
-            loop.name ?? player.loopNumber(start: loop.start).map { "Loop \($0)" } ?? "Loop"
-        }
-    }
+    private func title(of target: LoopTarget) -> String { player.loopTitle(target.region) }
 
     private func startRenaming(_ target: LoopTarget) {
         newName = target.region?.name ?? (target.region == nil ? player.loopName ?? "" : "")
@@ -613,8 +611,12 @@ struct ScrollingTimelineView: View {
     }
 
     /// Label at the top of a loop: filled for the active loop, outlined for the others.
-    private func loopLabel(_ text: String, strong: Bool, filled: Bool) -> some View {
-        Text(text)
+    /// A loop with its own mix also shows the mixer's symbol.
+    private func loopLabel(_ text: String, strong: Bool, filled: Bool, hasMix: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(text)
+            if hasMix { Image(systemName: "slider.vertical.3").imageScale(.small).accessibilityLabel("Own mix") }
+        }
             .font(.caption.weight(.semibold))
             .foregroundStyle(filled ? Color.white : Color.brand.opacity(0.8))
             .padding(.horizontal, 9)

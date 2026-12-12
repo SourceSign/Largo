@@ -61,22 +61,26 @@ final class AudioPlayer: ObservableObject {
     /// Largo's own volume, 0...1 (used on the Mac; iOS uses the system volume slider).
     @Published var volume: Float = 1 { didSet { engine.mainMixerNode.outputVolume = volume } }
 
-    /// Instruments the song is separated into (empty while it plays as one track), and which are muted.
+    /// Instruments the song is separated into (empty while it plays as one track).
     @Published private(set) var stems: [String] = []
-    @Published var mutedStems: Set<String> = [] { didSet { applyStemVolumes() } }
-    /// Level of each instrument, 0...1 (missing: 1). Muting keeps the level, like on a mixing desk.
-    @Published var stemVolumes: [String: Float] = [:] { didSet { applyStemVolumes() } }
+    /// The mix of the song, except in loops that have their own.
+    @Published private(set) var songMix = StemMix() { didSet { applyMix() } }
+    /// The active loop's own mix (nil: the song's). The other loops' are in `otherLoops`.
+    @Published private(set) var loopMix: StemMix? { didSet { applyMix() } }
     /// The instrument played on its own (at most one; all others are silent). Not saved.
-    @Published var soloedStems: Set<String> = [] { didSet { applyStemVolumes() } }
+    @Published private(set) var soloedStems: Set<String> = [] { didSet { applyMix() } }
+    /// What the mixer is showing and changing.
+    enum MixScope: Hashable { case song, activeLoop, loop(LoopRegion.ID) }
+    @Published private(set) var mixScope = MixScope.song
     /// The instruments button shows up once there are stems, or while they're being separated.
     var hasStems: Bool { !stems.isEmpty || stemProgress != nil }
 
-    @Published var loopStart: Double?
-    @Published var loopEnd: Double?
+    @Published var loopStart: Double? { didSet { applyMix() } }
+    @Published var loopEnd: Double? { didSet { applyMix() } }
     @Published var loopEnabled = false { didSet { if oldValue != loopEnabled { reschedule() } } }
     /// More loops besides the active one above. Only the active one plays; tapping another
     /// makes it the active one.
-    @Published private(set) var otherLoops: [LoopRegion] = []
+    @Published private(set) var otherLoops: [LoopRegion] = [] { didSet { applyMix() } }
     /// The active loop's name, if the user gave it one.
     @Published private(set) var loopName: String?
     /// Recently opened songs for the "Open Recent" menu, newest first.
@@ -92,6 +96,8 @@ final class AudioPlayer: ObservableObject {
     /// One player per track: the song itself, or one per stem. They all start on the same sample.
     private var players: [AVAudioPlayerNode] = []
     private var files: [AVAudioFile] = []
+    /// One per stem, between its player and the mixer: the levels (none while the song is one track).
+    private var gains: [(node: AVAudioUnitEffect, unit: GainUnit)] = []
     /// Mixes the tracks before time-pitch, so speed and key apply to all of them together.
     private let trackMixer = AVAudioMixerNode()
     private let timePitch = AVAudioUnitTimePitch()
@@ -238,7 +244,9 @@ final class AudioPlayer: ObservableObject {
             let f = try AVAudioFile(forReading: url)
             setTracks([f])
             stems = []
-            resetMixer()
+            songMix = StemMix()
+            soloedStems = []
+            mixScope = .song
             fileURL = url
             duration = Double(f.length) / sampleRate
             currentTime = 0
@@ -248,6 +256,7 @@ final class AudioPlayer: ObservableObject {
             loopEnabled = false
             otherLoops = []
             loopName = nil
+            loopMix = nil
             waveform = []
             errorMessage = nil
             chordAnalysis = nil
@@ -435,6 +444,7 @@ final class AudioPlayer: ObservableObject {
         }
         otherLoops = saved.otherLoops ?? []
         loopName = saved.loopName
+        loopMix = saved.loopMix
         seek(to: saved.position)
         if saved.beatsPerBar != nil || saved.downbeatOffset != nil {
             pendingBars = (saved.beatsPerBar, saved.downbeatOffset)
@@ -459,16 +469,17 @@ final class AudioPlayer: ObservableObject {
         settings.loopEnabled = loopEnabled
         settings.otherLoops = otherLoops.isEmpty ? nil : otherLoops
         settings.loopName = loopName
+        settings.loopMix = loopMix
         if let grid = beatGrid {
             settings.beatsPerBar = grid.beatsPerBar
             settings.downbeatOffset = grid.downbeatOffset
         }
         settings.position = isPlaying ? currentPosition() : currentTime
         settings.visibleSeconds = visibleSeconds
-        // Only once the stems are loaded: before that, mutedStems is empty, not "nothing muted".
+        // Only once the stems are loaded: before that, songMix is empty, not "nothing muted".
         if !stems.isEmpty {
-            settings.mutedStems = mutedStems.isEmpty ? nil : mutedStems.sorted()
-            let levels = stemVolumes.filter { $0.value != 1 }
+            settings.mutedStems = songMix.muted.isEmpty ? nil : songMix.muted.sorted()
+            let levels = songMix.volumes.filter { $0.value != 1 }
             settings.stemVolumes = levels.isEmpty ? nil : levels
         }
         guard settings != songSettings || !FileManager.default.fileExists(
@@ -676,6 +687,7 @@ final class AudioPlayer: ObservableObject {
 
     func clearLoop() {
         loopName = nil
+        loopMix = nil
         loopStart = nil
         loopEnd = nil
         loopEnabled = false
@@ -685,16 +697,18 @@ final class AudioPlayer: ObservableObject {
     /// A new loop becomes the active one; the previous active loop is kept as another loop.
     func addLoop(start: Double, end: Double) {
         keepActiveLoop()
-        setLoop(start: start, end: end)
         loopName = nil
+        loopMix = nil
+        setLoop(start: start, end: end)
     }
 
     /// Makes another loop the active one (and turns looping on); the previous active loop is kept.
     func activateLoop(_ loop: LoopRegion) {
         otherLoops.removeAll { $0.id == loop.id }
         keepActiveLoop()
-        setLoop(start: loop.start, end: loop.end)
         loopName = loop.name
+        loopMix = loop.mix
+        setLoop(start: loop.start, end: loop.end)
     }
 
     func deleteLoop(_ loop: LoopRegion) {
@@ -720,9 +734,15 @@ final class AudioPlayer: ObservableObject {
         return starts.sorted().firstIndex(of: start).map { $0 + 1 }
     }
 
+    /// The loop's name, or "Loop" ("Loop 2" when there are several) if it has none. nil: the active loop.
+    func loopTitle(_ loop: LoopRegion?) -> String {
+        (loop == nil ? loopName : loop?.name)
+            ?? loopNumber(start: loop?.start ?? loopStart ?? 0).map { "Loop \($0)" } ?? "Loop"
+    }
+
     private func keepActiveLoop() {
         if let a = loopStart, let b = loopEnd, hasValidLoop {
-            otherLoops.append(LoopRegion(start: a, end: b, name: loopName))
+            otherLoops.append(LoopRegion(start: a, end: b, name: loopName, mix: loopMix))
         }
     }
 
@@ -772,6 +792,12 @@ final class AudioPlayer: ObservableObject {
         // Each player's own time for the shared start (nil: right away).
         let when = players.map { player in startTime.flatMap { player.playerTime(forNodeTime: $0) } }
         scheduleStartSample = when.first??.sampleTime ?? 0
+        defer {
+            // The levels follow the same schedule (on the mixer's clock).
+            let timeline = GainUnit.Timeline(startSample: startTime?.sampleTime ?? -1, startFrame: scheduleStartFrame,
+                                             loopStart: scheduledLoop?.start ?? 0, loopEnd: scheduledLoop?.end ?? 0)
+            gains.forEach { $0.unit.setTimeline(timeline) }
+        }
 
         if loopActive, let a = loopStart, let b = loopEnd {
             let la = AVAudioFramePosition(a * sampleRate)
@@ -843,15 +869,23 @@ final class AudioPlayer: ObservableObject {
     /// first file's format; the track mixer converts the others, the main mixer converts for the device.
     private func setTracks(_ newFiles: [AVAudioFile]) {
         players.forEach { engine.detach($0) }
+        gains.forEach { engine.detach($0.node) }
         files = newFiles
         players = newFiles.map { _ in AVAudioPlayerNode() }
+        gains = newFiles.count > 1 ? newFiles.compactMap { _ in GainUnit.makeNode() } : []
         guard let format = newFiles.first?.processingFormat else { return }
         sampleRate = format.sampleRate
         engine.disconnectNodeOutput(trackMixer)
         engine.disconnectNodeOutput(timePitch)
-        for (player, track) in zip(players, newFiles) {
+        for (index, (player, track)) in zip(players, newFiles).enumerated() {
             engine.attach(player)
-            engine.connect(player, to: trackMixer, fromBus: 0, toBus: trackMixer.nextAvailableInputBus,
+            var output: AVAudioNode = player
+            if gains.indices.contains(index) {
+                output = gains[index].node
+                engine.attach(output)
+                engine.connect(player, to: output, format: track.processingFormat)
+            }
+            engine.connect(output, to: trackMixer, fromBus: 0, toBus: trackMixer.nextAvailableInputBus,
                            format: track.processingFormat)
         }
         engine.connect(trackMixer, to: timePitch, format: format)
@@ -870,7 +904,8 @@ final class AudioPlayer: ObservableObject {
             stopInternal()
             setTracks(stemFiles)
             stems = tracks.map(\.name)
-            resetMixer()
+            songMix = StemMix()
+            soloedStems = []
             currentTime = position
             if wasPlaying { play() }
         } catch {
@@ -878,18 +913,42 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    func toggleMute(_ stem: String) {
-        if mutedStems.contains(stem) {
-            mutedStems.remove(stem)
-        } else {
-            mutedStems.insert(stem)
+    // MARK: Mixer
+
+    /// The mix the mixer shows: the song's, or a loop's. A loop without its own mix shows the song's;
+    /// the first change gives it its own.
+    private var editedMix: StemMix {
+        get { editedLoopMix ?? songMix }
+        set {
+            switch mixScope {
+            case .activeLoop where hasValidLoop:
+                loopMix = newValue
+            case .loop(let id):
+                if let i = otherLoops.firstIndex(where: { $0.id == id }) { otherLoops[i].mix = newValue }
+            default:
+                songMix = newValue
+            }
         }
     }
 
-    func volume(of stem: String) -> Float { stemVolumes[stem] ?? 1 }
+    private var editedLoopMix: StemMix? {
+        switch mixScope {
+        case .song: nil
+        case .activeLoop: hasValidLoop ? loopMix : nil
+        case .loop(let id): otherLoops.first { $0.id == id }?.mix
+        }
+    }
+
+    func isMuted(_ stem: String) -> Bool { editedMix.muted.contains(stem) }
+
+    func toggleMute(_ stem: String) {
+        if editedMix.muted.remove(stem) == nil { editedMix.muted.insert(stem) }
+    }
+
+    func volume(of stem: String) -> Float { editedMix.volume(of: stem) }
 
     func setVolume(_ volume: Float, of stem: String) {
-        stemVolumes[stem] = min(max(volume, 0), 1)
+        editedMix.volumes[stem] = min(max(volume, 0), 1)
     }
 
     /// Solo is exclusive: soloing an instrument ends the solo of the previous one.
@@ -899,29 +958,95 @@ final class AudioPlayer: ObservableObject {
 
     /// Whether the instrument can be heard: not muted, and soloed if anything is.
     func isAudible(_ stem: String) -> Bool {
-        !mutedStems.contains(stem) && (soloedStems.isEmpty || soloedStems.contains(stem)) && volume(of: stem) > 0
+        !isMuted(stem) && (soloedStems.isEmpty || soloedStems.contains(stem)) && volume(of: stem) > 0
     }
 
-    /// Whether the mix differs from the original song (something muted, soloed or turned down/up).
+    /// Whether the song differs from the original anywhere (something muted, soloed or turned down).
     var isMixed: Bool {
-        !mutedStems.isEmpty || !soloedStems.isEmpty || stemVolumes.values.contains { $0 != 1 }
+        !songMix.isOriginal || !soloedStems.isEmpty || loopMix != nil || otherLoops.contains { $0.mix != nil }
     }
 
+    /// Whether there's something to reset in the mix the mixer shows.
+    var canResetMixer: Bool {
+        !soloedStems.isEmpty || (mixScope == .song ? !songMix.isOriginal : editedLoopMix != nil)
+    }
+
+    /// The song: back to the original. A loop: back to the song's mix.
     func resetMixer() {
-        mutedStems = []
         soloedStems = []
-        stemVolumes = [:]
+        switch mixScope {
+        case .song: songMix = StemMix()
+        case .activeLoop: loopMix = nil
+        case .loop(let id):
+            if let i = otherLoops.firstIndex(where: { $0.id == id }) { otherLoops[i].mix = nil }
+        }
+    }
+
+    /// What the mixer can show: the song and its loops, in the order they're played.
+    var mixScopes: [(scope: MixScope, title: String, hasOwnMix: Bool)] {
+        var loops = otherLoops.map { (start: $0.start, item: (MixScope.loop($0.id), loopTitle($0), $0.mix != nil)) }
+        if let a = loopStart, hasValidLoop {
+            loops.append((a, (.activeLoop, loopTitle(nil), loopMix != nil)))
+        }
+        return [(.song, "Whole Song", false)] + loops.sorted { $0.start < $1.start }.map(\.item)
+    }
+
+    /// Opening the mixer shows the mix that's being heard.
+    func showCurrentMix() {
+        let t = currentPosition()
+        if let a = loopStart, let b = loopEnd, loopMix != nil, t >= a, t < b {
+            mixScope = .activeLoop
+        } else if let loop = mixedLoops.first(where: { t >= $0.start && t < $0.end }) {
+            mixScope = .loop(loop.id)
+        } else {
+            mixScope = .song
+        }
+    }
+
+    /// Shows a loop's mix and goes there, so changes can be heard.
+    func selectMix(_ scope: MixScope) {
+        mixScope = scope
+        let t = currentPosition()
+        switch scope {
+        case .song:
+            break
+        case .activeLoop:
+            if let a = loopStart, let b = loopEnd, t < a || t >= b { seek(to: a) }
+        case .loop(let id):
+            guard let loop = otherLoops.first(where: { $0.id == id }) else { return }
+            if loopEnabled { // another loop is being repeated: repeat this one instead
+                activateLoop(loop)
+                mixScope = .activeLoop
+            }
+            if t < loop.start || t >= loop.end { seek(to: loop.start) }
+        }
+    }
+
+    /// The other loops with their own mix. Where they overlap, the shortest one counts.
+    private var mixedLoops: [LoopRegion] {
+        otherLoops.filter { $0.mix != nil }.sorted { $0.end - $0.start < $1.end - $1.start }
+    }
+
+    /// Which mix plays where. The active loop comes first where loops overlap.
+    private var mixPlan: MixPlan {
+        var regions = mixedLoops.map { MixPlan.Region(start: $0.start, end: $0.end, mix: $0.mix!) }
+        if let a = loopStart, let b = loopEnd, let mix = loopMix {
+            regions.insert(.init(start: a, end: b, mix: mix), at: 0)
+        }
+        return MixPlan(song: songMix, regions: regions, soloed: soloedStems)
     }
 
     /// The song's saved mix, applied once its stems are loaded.
     private func restoreMixer() {
-        mutedStems = Set(songSettings?.mutedStems ?? []).intersection(stems)
-        stemVolumes = (songSettings?.stemVolumes ?? [:]).filter { stems.contains($0.key) }
+        songMix = StemMix(muted: Set(songSettings?.mutedStems ?? []).intersection(stems),
+                          volumes: (songSettings?.stemVolumes ?? [:]).filter { stems.contains($0.key) })
     }
 
-    private func applyStemVolumes() {
-        for (name, player) in zip(stems, players) {
-            player.volume = isAudible(name) ? volume(of: name) : 0
+    private func applyMix() {
+        guard !gains.isEmpty else { return }
+        let plan = mixPlan
+        for (stem, gain) in zip(stems, gains) {
+            gain.unit.setPoints(plan.gainPoints(for: stem, sampleRate: sampleRate))
         }
     }
 

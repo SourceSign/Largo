@@ -20,6 +20,8 @@ Version 1.0 was submitted to the App Store; 1.1 (instrument separation, mixer, m
   - `WaveformView.swift` – scrolling waveform (`ScrollingTimelineView`), loop editing, overview.
   - `StemSeparator.swift` – splits a song into instruments with the Demucs model (Core ML) on the
     device; STFT/inverse STFT in vDSP, stems written as AAC.
+  - `StemMix.swift` (a mix, and `MixPlan`: which mix applies where in the song), `GainUnit.swift`
+    (audio unit behind each stem's player that applies it).
   - `ChordLaneView.swift`, `PlaybackPopovers.swift` (1× and key buttons + popovers, `TickRuler`,
     `CoverArt`), `MixerView.swift` (mixer button and mixing desk: faders, live meters, mute/solo), `MusicSlider.swift`, `SongLibrary.swift`, `ContentView.swift` (picks the layout),
     `LargoApp.swift` (scenes, menu commands/shortcuts), `Previews.swift` (sample data, DEBUG only).
@@ -102,6 +104,12 @@ cd LargoCore && swift test
   The Neural Engine gives wrong results, so the model runs on `.cpuAndGPU`; iOS doesn't allow GPU
   work in the background, so an interrupted separation restarts when the app becomes active.
   Bump `SongLibrary.stemsVersion` when the model changes.
+- **Mixes per loop:** `songMix` applies everywhere, except inside loops with their own mix (`loopMix`
+  for the active loop, `LoopRegion.mix` for the others; nil = the song's) – also when the loop isn't
+  repeated. Overlaps: the active loop first, then the shortest. `mixScope` is what the mixer edits.
+  Levels are set by `GainUnit` on the exact sample (4 ms fades that end at the loop's edge), not by
+  `AVAudioPlayerNode.volume`: from a timer that's too late for a drum hit on the first beat.
+  `schedule` has to pass every new schedule on to it (`setTimeline`).
   Demucs is MIT-licensed: its license text must be shown in the app.
 - **Detection quality:** works well on the demo; on real recordings, sustained notes and the 7th
   overtone can produce false seventh chords. A global `seventhWeight` change loses real 7ths

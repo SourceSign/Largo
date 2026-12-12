@@ -22,6 +22,8 @@ part until you've got it. Everything runs on the device; Largo collects no data.
     the menu (including *Rename…*).
   - A song can have several loops; one is active, and tapping another makes it the active one.
     Playback repeats the active loop without gaps.
+  - Each loop can have its own mix (pick it at the top of the mixer), e.g. without drums and guitar.
+    It applies whenever playback is inside the loop, also with looping turned off.
 - **Chord, key, tempo and bar detection** (see below). Chords snap to beats. On Mac and iPad the
   "…" menu switches between 3/4 and 4/4 and moves the bar lines if the downbeat was guessed wrong.
 - **Remembers every song**: speed, key, loop, bars, position and zoom are restored when a song is

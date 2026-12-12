@@ -23,6 +23,8 @@ struct SongSettings: Codable, Equatable {
     var loopEnd: Double?
     var loopEnabled = false
     var loopName: String?
+    /// The active loop's own mix (nil: it plays with the song's).
+    var loopMix: StemMix?
     /// Further loops besides the one above, which is the active one.
     var otherLoops: [LoopRegion]?
     /// Time signature and bar-line position (as detected, or as corrected by the user).
@@ -30,7 +32,7 @@ struct SongSettings: Codable, Equatable {
     var downbeatOffset: Int?
     var position: Double = 0
     var visibleSeconds: Double = 12
-    /// Instruments the user muted, and the levels of the others (see AudioPlayer.mutedStems).
+    /// Instruments the user muted, and the levels of the others (see AudioPlayer.songMix).
     var mutedStems: [String]?
     var stemVolumes: [String: Float]?
 }
@@ -42,6 +44,8 @@ struct LoopRegion: Codable, Equatable, Identifiable {
     var end: Double
     /// Set by the user ("Chorus"); nil shows "Loop 1", "Loop 2"…
     var name: String?
+    /// The loop's own mix (nil: it plays with the song's).
+    var mix: StemMix?
 }
 
 /// Songs Largo has opened, with their settings, in the app's own storage:

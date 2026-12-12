@@ -39,7 +39,7 @@ struct StemsButton: View {
             MixerView(player: player)
                 // iPhone: a sheet from the bottom, with room for all channels.
                 .presentationCompactAdaptation(.sheet)
-                .presentationDetents([.height(440)])
+                .presentationDetents([.height(player.mixScopes.count > 1 ? 490 : 440)])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -56,13 +56,14 @@ struct MixerView: View {
                 Text("Mixer")
                     .font(.title3.weight(.bold))
                 Spacer()
-                Button("Reset") {
+                Button(player.mixScope == .song ? "Reset" : "Use Song Mix") {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { player.resetMixer() }
                 }
                 .foregroundStyle(Color.brand)
-                .opacity(player.isMixed ? 1 : 0)
-                .disabled(!player.isMixed)
+                .opacity(player.canResetMixer ? 1 : 0)
+                .disabled(!player.canResetMixer)
             }
+            if !player.stems.isEmpty && player.mixScopes.count > 1 { scopePicker }
             if let progress = player.stemProgress {
                 separating(progress)
             } else {
@@ -84,6 +85,37 @@ struct MixerView: View {
         }
         .padding(20)
         .frame(width: sizeClass == .compact ? nil : 420)
+        .onAppear { player.showCurrentMix() }
+    }
+
+    /// The whole song or one of its loops: each loop can have its own mix.
+    private var scopePicker: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(player.mixScopes, id: \.scope) { item in
+                        let selected = item.scope == player.mixScope
+                        Button { player.selectMix(item.scope) } label: {
+                            HStack(spacing: 5) {
+                                Text(item.title).lineLimit(1)
+                                if item.hasOwnMix { Image(systemName: "slider.vertical.3").imageScale(.small) }
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(Capsule().fill(selected ? Color.brand : Color.primary.opacity(0.08)))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(item.hasOwnMix ? "Own mix" : "")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
+            .onAppear { proxy.scrollTo(player.mixScope) }
+            .onChange(of: player.mixScope) { _, scope in withAnimation { proxy.scrollTo(scope) } }
+        }
     }
 
     private func separating(_ progress: Double) -> some View {
@@ -179,7 +211,7 @@ private struct ChannelStrip: View {
 
     /// Shows the level and mutes the instrument; at −∞ it brings it back instead (muting wouldn't change anything).
     private var muteButton: some View {
-        let muted = player.mutedStems.contains(instrument.id)
+        let muted = player.isMuted(instrument.id)
         let silent = muted || level == 0
         return Button {
             if !muted && level == 0 {

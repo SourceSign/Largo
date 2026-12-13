@@ -79,6 +79,10 @@ struct LargoApp: App {
                 Button("Clear Menu") { player.clearRecentSongs() }
                     .disabled(menu.recentSongs.isEmpty)
             }
+            Divider()
+            Button("Export Playalong…") { player.isExportPresented = true }
+                .keyboardShortcut("e")
+                .disabled(!menu.hasSong)
         }
         CommandMenu("Playback") {
             Button(menu.isPlaying ? "Pause" : "Play") { player.togglePlay() }

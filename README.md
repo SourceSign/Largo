@@ -27,6 +27,8 @@ part until you've got it. Everything runs on the device; Largo collects no data.
     It applies whenever playback is inside the loop, also with looping turned off.
 - **Chord, key, tempo and bar detection** (see below). Chords snap to beats. On Mac and iPad the
   "…" menu switches between 3/4 and 4/4 and moves the bar lines if the downbeat was guessed wrong.
+- **Export playalongs**: saves the song, or a loop repeated as often as you like, as an M4A file with
+  the current speed, key and mixes, to play in any other app.
 - **Remembers every song**: speed, key, loop, bars, position and zoom are restored when a song is
   opened again; the last song reopens at launch. Waveform, analysis and instrument tracks are
   cached for the 10 most recent songs (older ones are computed again when opened).
@@ -57,6 +59,7 @@ part until you've got it. Everything runs on the device; Largo collects no data.
 | [ / ] | Set loop start / end at the playhead |
 | L / ⇧L | Toggle loop / clear loop |
 | ⌘O | Open a song |
+| ⌘E | Export a playalong |
 
 ### Opening songs
 

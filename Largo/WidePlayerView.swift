@@ -121,6 +121,8 @@ struct CommandBar: View {
             Divider()
             Button("Open…") { player.isImporterPresented = true }
             Button("Open Demo Song") { player.openDemoSong() }
+            Divider()
+            Button("Export Playalong…") { player.isExportPresented = true }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title3)

@@ -22,6 +22,7 @@ Version 1.0 was submitted to the App Store; 1.1 (instrument separation, mixer, m
     device; STFT/inverse STFT in vDSP, stems written as AAC.
   - `StemMix.swift` (a mix, and `MixPlan`: which mix applies where in the song), `GainUnit.swift`
     (audio unit behind each stem's player that applies it).
+  - `Playalong.swift` (renders the song or a loop offline to AAC), `ExportView.swift` (its sheet).
   - `ChordLaneView.swift`, `PlaybackPopovers.swift` (1× and key buttons + popovers, `TickRuler`,
     `CoverArt`), `MixerView.swift` (mixer button and mixing desk: faders, live meters, mute/solo), `MusicSlider.swift`, `SongLibrary.swift`, `ContentView.swift` (picks the layout),
     `LargoApp.swift` (scenes, menu commands/shortcuts), `Previews.swift` (sample data, DEBUG only).
@@ -113,6 +114,10 @@ cd LargoCore && swift test
   `AVAudioPlayerNode.volume`: from a timer that's too late for a drum hit on the first beat.
   `schedule` has to pass every new schedule on to it (`setTimeline`).
   Demucs is MIT-licensed: its license text must be shown in the app.
+- **Playalong export:** `AudioPlayer.playalong(of:repeats:)` describes what to export,
+  `PlayalongExporter` renders it with the same units as playback, in an offline engine. Changes to the
+  audio graph have to be made in both. Time-pitch is late at its output without reporting a latency:
+  `timePitchDelay` is measured (for `overlap` 8) and cut off. M4A because Apple has no MP3 encoder.
 - **Detection quality:** works well on the demo; on real recordings, sustained notes and the 7th
   overtone can produce false seventh chords. A global `seventhWeight` change loses real 7ths
   (tests fail) – tune on real songs before changing the analyzer.

@@ -34,6 +34,8 @@ final class AudioPlayer: ObservableObject {
     }
     /// Shows the file picker; set from the Open button and the File menu.
     @Published var isImporterPresented = false
+    /// Shows the playalong export; set from its button and the File menu.
+    @Published var isExportPresented = false
     /// Peak amplitudes at `waveformPeaksPerSecond` resolution, fine enough for the zoomed view.
     @Published private(set) var waveform: [Float] = []
     nonisolated static let waveformPeaksPerSecond = 200.0
@@ -1034,6 +1036,40 @@ final class AudioPlayer: ObservableObject {
             regions.insert(.init(start: a, end: b, mix: mix), at: 0)
         }
         return MixPlan(song: songMix, regions: regions, soloed: soloedStems)
+    }
+
+    // MARK: Playalong
+
+    /// The song or a loop the way it plays now (speed, key, mixes, solo), for `PlayalongExporter`.
+    /// nil: there's no song, or the loop is gone.
+    func playalong(of scope: MixScope, repeats: Int) -> Playalong? {
+        guard let fileURL, !files.isEmpty else { return nil }
+        var plan = mixPlan
+        var (start, end) = (0.0, duration)
+        var loop: LoopRegion?
+        switch scope {
+        case .song:
+            break
+        case .activeLoop:
+            guard let a = loopStart, let b = loopEnd, hasValidLoop else { return nil }
+            (start, end) = (a, b)
+        case .loop(let id):
+            guard let region = otherLoops.first(where: { $0.id == id }) else { return nil }
+            (start, end) = (region.start, region.end)
+            loop = region
+            // As if it were the active loop: its mix comes first where loops overlap.
+            if let mix = region.mix { plan.regions.insert(.init(start: start, end: end, mix: mix), at: 0) }
+        }
+
+        var changes = ["Playalong"]
+        if rate != 1 { changes.append("\(Int((rate * 100).rounded()))%") }
+        if semitones != 0 { changes.append(semitones > 0 ? "+\(semitones)" : "\(semitones)") }
+        let part = scope == .song ? "" : " – " + loopTitle(loop)
+        return Playalong(tracks: files.map(\.url), stems: stems, plan: plan, start: start, end: end,
+                         repeats: scope == .song ? 1 : max(1, repeats), rate: rate,
+                         pitch: Float(semitones * 100 + cents),
+                         title: "\(songTitle)\(part) (\(changes.joined(separator: ", ")))",
+                         artist: songSettings?.artist, song: fileURL)
     }
 
     /// The song's saved mix, applied once its stems are loaded.

@@ -131,8 +131,8 @@ enum SongLibrary {
     }
 
     #if os(macOS)
-    // Largo only has read access to user-selected files, and a security-scoped bookmark
-    // can't promise more than that: without .securityScopeAllowOnlyReadAccess, creating it fails.
+    // Largo only ever reads the songs (it may write only where a playalong is saved), so the
+    // bookmarks don't ask for more.
     private static let bookmarkOptions: URL.BookmarkCreationOptions = [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
     private static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
     #else

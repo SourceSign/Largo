@@ -46,6 +46,7 @@ struct ContentView: View {
         .fileImporter(isPresented: $player.isImporterPresented, allowedContentTypes: [.audio]) { result in
             if case .success(let url) = result { player.load(url: url) }
         }
+        .sheet(isPresented: $player.isExportPresented) { ExportView(player: player) }
         .onDrop(of: dropTypes, isTargeted: $isDropTargeted, perform: handleDrop)
         .overlay {
             if isDropTargeted {

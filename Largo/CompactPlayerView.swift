@@ -56,7 +56,7 @@ struct CompactPlayerView: View {
         }
     }
 
-    /// Mixer and Open, on the right: at the very bottom in portrait (like the buttons under
+    /// Mixer, Export and Open, on the right: at the very bottom in portrait (like the buttons under
     /// Apple Music's player), at the top in landscape.
     private func menuButtons(arrowEdge: Edge) -> some View {
         HStack {
@@ -65,6 +65,15 @@ struct CompactPlayerView: View {
                 StemsButton(player: player, arrowEdge: arrowEdge)
                     .padding(.trailing, 4)
             }
+            Button { player.isExportPresented = true } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.title3)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Export Playalong")
+            .padding(.trailing, 4)
             Button { player.isImporterPresented = true } label: {
                 Label("Open…", systemImage: "folder").labelStyle(.iconOnly)
             }

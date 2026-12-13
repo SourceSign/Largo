@@ -8,6 +8,7 @@ final class MenuState: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var loopEnabled = false
     @Published private(set) var hasValidLoop = false
+    @Published private(set) var hasSong = false
     @Published private(set) var recentSongs: [AudioPlayer.RecentSong] = []
 
     init(player: AudioPlayer) {
@@ -19,6 +20,7 @@ final class MenuState: ObservableObject {
         }
         .removeDuplicates()
         .assign(to: &$hasValidLoop)
+        player.$fileURL.map { $0 != nil }.removeDuplicates().assign(to: &$hasSong)
         player.$recentSongs.assign(to: &$recentSongs) // changes only when a song is opened
     }
 }

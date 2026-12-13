@@ -20,6 +20,7 @@ part until you've got it. Everything runs on the device; Largo collects no data.
     *Use This Loop*, *Rename…* (e.g. "Chorus", "Solo") and *Delete Loop*.
   - Mac: drag to draw a loop, drag its edges to resize it, inside it to move it; right-click for
     the menu (including *Rename…*).
+  - Loops can be longer than what's visible: drag past the edge of the waveform and the song scrolls on.
   - A song can have several loops; one is active, and tapping another makes it the active one.
     Playback repeats the active loop without gaps.
   - Each loop can have its own mix (pick it at the top of the mixer), e.g. without drums and guitar.

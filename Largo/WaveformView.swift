@@ -42,6 +42,13 @@ struct ScrollingTimelineView: View {
     @State private var draftLoop: (start: Double, end: Double)?
     @State private var dragMoved = false
     @State private var dragStartX: CGFloat?
+    /// The song time in the center while a loop is dragged past the edge of the view; nil: the playhead.
+    @State private var scrolledCenter: Double?
+    @State private var autoScrollTask: Task<Void, Never>?
+    /// Where the pointer is during a drag, for scrolling on while it's held still past the edge.
+    @State private var dragX: CGFloat = 0
+    /// Goes back to false even when a drag is cancelled (then there's no onEnded).
+    @GestureState private var isDragging = false
     /// Another loop that was touched: it becomes the active one once the touch drags or ends, not
     /// right away, so a long press on it can still open its menu.
     @State private var touchedLoop: LoopRegion?
@@ -73,8 +80,14 @@ struct ScrollingTimelineView: View {
     /// How close (in points) to a loop edge counts as grabbing it.
     #if os(macOS)
     private let edgeTolerance: CGFloat = 6
+    /// Dragging a loop this close to the view's edge scrolls the song (Mac: once the pointer leaves the view).
+    private let autoScrollInset: CGFloat = 0
+    /// How far into that zone the scrolling gets to its full speed.
+    private let autoScrollRange: CGFloat = 150
     #else
     private let edgeTolerance: CGFloat = 16
+    private let autoScrollInset: CGFloat = 28
+    private let autoScrollRange: CGFloat = 40
     #endif
     private let minimumLoopLength = 0.1
 
@@ -83,7 +96,7 @@ struct ScrollingTimelineView: View {
         TimelineView(.animation(paused: !player.isPlaying)) { _ in
             GeometryReader { geo in
                 let now = player.isPlaying ? player.currentPosition() : player.currentTime
-                let map = TimelineMapping.centered(on: now, visible: player.visibleSeconds, width: geo.size.width)
+                let map = TimelineMapping.centered(on: scrolledCenter ?? now, visible: player.visibleSeconds, width: geo.size.width)
                 VStack(spacing: 4) {
                     waveform(map: map, now: now)
                         .frame(maxHeight: .infinity)
@@ -178,6 +191,7 @@ struct ScrollingTimelineView: View {
         #else
         .gesture(mouseGesture(map: map))
         #endif
+        .onChange(of: isDragging) { _, dragging in if !dragging { stopAutoScroll() } }
         .sensoryFeedback(.selection, trigger: draftLoop.map { $0.start * 1000 + $0.end } ?? 0)
         #if os(macOS)
         .onContinuousHover { phase in
@@ -204,6 +218,7 @@ struct ScrollingTimelineView: View {
     /// Drag draws a loop, on an edge it resizes it, inside it moves it; a click jumps.
     private func mouseGesture(map: TimelineMapping) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { g in
                 // A new drag. (A gesture can be cancelled without onEnded, so don't rely on the
                 // previous one having been cleaned up.)
@@ -218,6 +233,7 @@ struct ScrollingTimelineView: View {
                 dragMoved = true
                 activateTouchedLoop()
                 updateDraft(to: clamp(map.time(g.location.x)))
+                autoScroll(at: g.location.x, map: map)
             }
             .onEnded { g in
                 if dragMoved, let loop = draftLoop, loop.end - loop.start >= minimumLoopLength {
@@ -236,6 +252,7 @@ struct ScrollingTimelineView: View {
                 dragStartX = nil
                 draftLoop = nil
                 dragMoved = false
+                stopAutoScroll()
             }
     }
 
@@ -247,6 +264,7 @@ struct ScrollingTimelineView: View {
     /// moves the loop, right away; a tap on the label opens the menu. A double tap makes a loop of the bar.
     private func touchGesture(map: TimelineMapping) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { g in
                 if dragStartX != g.startLocation.x { beginTouch(at: g.startLocation, map: map) }
                 let distance = abs(g.translation.width)
@@ -259,6 +277,7 @@ struct ScrollingTimelineView: View {
                     dragMoved = true
                     activateTouchedLoop()
                     updateDraft(to: map.time(g.location.x))
+                    autoScroll(at: g.location.x, map: map)
                 } else if !isHeld && (isScrolling || distance > 6) {
                     if !isScrolling {
                         holdTask?.cancel()
@@ -300,6 +319,7 @@ struct ScrollingTimelineView: View {
                 isScrolling = false
                 isHeld = false
                 grabbedEdge = nil
+                stopAutoScroll()
             }
     }
 
@@ -438,6 +458,50 @@ struct ScrollingTimelineView: View {
             }
         }
         return .newLoop(anchor: snapped(t))
+    }
+
+    /// How far `x` is past the edge where the song starts to scroll (negative: on the left). Only
+    /// when the drag went that way, so one that starts near the edge doesn't scroll by itself.
+    private func autoScrollDepth(at x: CGFloat, width: CGFloat) -> CGFloat {
+        let startX = dragStartX ?? x
+        if x > startX { return max(0, x - (width - autoScrollInset)) }
+        if x < startX { return min(0, x - autoScrollInset) }
+        return 0
+    }
+
+    /// A loop dragged past the edge of the view: the song scrolls on that way, faster the further
+    /// out the pointer is, so a loop can be longer than what's visible. Playback isn't affected.
+    private func autoScroll(at x: CGFloat, map: TimelineMapping) {
+        dragX = x
+        guard autoScrollTask == nil, autoScrollDepth(at: x, width: map.width) != 0 else { return }
+        // From here on the view stays where the drag takes it, instead of following the playhead.
+        if scrolledCenter == nil { scrolledCenter = map.start + map.visible / 2 }
+        autoScrollTask = Task {
+            var last = Date()
+            while !Task.isCancelled, drag != nil, let center = scrolledCenter {
+                let depth = autoScrollDepth(at: dragX, width: map.width)
+                guard depth != 0 else { break }
+                let elapsed = min(Date().timeIntervalSince(last), 0.1)
+                last = Date()
+                let visible = player.visibleSeconds
+                let speed = visible * (0.25 + 1.75 * Double(min(abs(depth) / autoScrollRange, 1))) // song seconds per second
+                // Stop shortly after the song's end (or before its start) is in view.
+                let new = depth > 0
+                    ? min(center + speed * elapsed, max(center, player.duration - visible * 0.4))
+                    : max(center - speed * elapsed, min(center, visible * 0.4))
+                scrolledCenter = new
+                updateDraft(to: clamp(TimelineMapping.centered(on: new, visible: visible, width: map.width).time(dragX)))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if !Task.isCancelled { autoScrollTask = nil }
+        }
+    }
+
+    /// The drag is over: back to the playhead.
+    private func stopAutoScroll() {
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
+        scrolledCenter = nil
     }
 
     private func activateTouchedLoop() {

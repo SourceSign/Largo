@@ -86,6 +86,10 @@ struct MixerView: View {
         .padding(20)
         .frame(width: sizeClass == .compact ? nil : 420)
         .onAppear { player.showCurrentMix() }
+        #if os(macOS)
+        // Like in the speed and key popovers: no focus ring around the first button when it opens.
+        .focusEffectDisabled()
+        #endif
     }
 
     /// The whole song or one of its loops: each loop can have its own mix.

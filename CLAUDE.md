@@ -84,6 +84,8 @@ cd LargoCore && swift test
   Edges snap to beats (`snapped`). `loopStart`/`loopEnd`/`loopEnabled` are the *active* loop
   (playback, shortcuts); `otherLoops` holds the rest (`activateLoop` swaps one in).
   The player's loop only updates when a drag ends: `setLoop` reschedules audio.
+  Dragging a loop past the view's edge scrolls on (`autoScroll`): `scrolledCenter` then replaces the
+  playhead as the view's center until the drag ends; playback isn't affected.
 - **Song library** (`SongLibrary.swift`): a song's ID is a SHA-256 fingerprint of
   title + artist + duration (rounded to the second) – deliberately simple (KISS); unknown songs
   just start fresh. Settings JSON in Application Support/Songs. **Songs aren't copied:** a bookmark

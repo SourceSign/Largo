@@ -470,7 +470,8 @@ struct ScrollingTimelineView: View {
     }
 
     /// A loop dragged past the edge of the view: the song scrolls on that way, faster the further
-    /// out the pointer is, so a loop can be longer than what's visible. Playback isn't affected.
+    /// out the pointer is and the longer the loop gets, so a loop can be longer than what's visible.
+    /// Playback isn't affected.
     private func autoScroll(at x: CGFloat, map: TimelineMapping) {
         dragX = x
         guard autoScrollTask == nil, autoScrollDepth(at: x, width: map.width) != 0 else { return }
@@ -484,7 +485,8 @@ struct ScrollingTimelineView: View {
                 let elapsed = min(Date().timeIntervalSince(last), 0.1)
                 last = Date()
                 let visible = player.visibleSeconds
-                let speed = visible * (0.25 + 1.75 * Double(min(abs(depth) / autoScrollRange, 1))) // song seconds per second
+                let speed = visible * (0.25 + 1.75 * Double(min(abs(depth) / autoScrollRange, 1)))
+                    * autoScrollBoost(visible: visible) // song seconds per second
                 // Stop shortly after the song's end (or before its start) is in view.
                 let new = depth > 0
                     ? min(center + speed * elapsed, max(center, player.duration - visible * 0.4))
@@ -495,6 +497,15 @@ struct ScrollingTimelineView: View {
             }
             if !Task.isCancelled { autoScrollTask = nil }
         }
+    }
+
+    /// Speeds up the scrolling as the loop outgrows the view: 1 while it fits, 2 at four times the
+    /// visible length, 3 at nine times. The square root keeps long loops controllable. Moving a
+    /// loop doesn't change its length, so that isn't sped up.
+    private func autoScrollBoost(visible: Double) -> Double {
+        if case .move = drag { return 1 }
+        guard let loop = draftLoop, visible > 0 else { return 1 }
+        return max(1, (loop.end - loop.start) / visible).squareRoot()
     }
 
     /// The drag is over: back to the playhead.

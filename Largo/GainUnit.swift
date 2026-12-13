@@ -22,9 +22,11 @@ nonisolated final class GainUnit: AUAudioUnit {
         }
     }
 
+    /// Marked as safe for the sandbox: without it, the sandboxed Mac app can't create the unit and crashes.
     private static let component = AudioComponentDescription(
         componentType: kAudioUnitType_Effect, componentSubType: 0x6C67_616E /* lgan */,
-        componentManufacturer: 0x5372_6353 /* SrcS */, componentFlags: 0, componentFlagsMask: 0)
+        componentManufacturer: 0x5372_6353 /* SrcS */,
+        componentFlags: AudioComponentFlags.sandboxSafe.rawValue, componentFlagsMask: 0)
     private static let registered: Void = AUAudioUnit.registerSubclass(
         GainUnit.self, as: component, name: "SourceSign: Largo Gain", version: 1)
 
